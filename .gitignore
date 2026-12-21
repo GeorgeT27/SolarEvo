@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Runtime & Sandbox artifacts
+sandboxes/
+runs/
+*.parquet
+.env
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
