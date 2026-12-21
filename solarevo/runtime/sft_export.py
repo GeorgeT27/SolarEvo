@@ -14,15 +14,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from solarevo.tools import OPENAI_TOOL_SCHEMAS
 
+from .external_hints import find_leaks, strip_block
 from .messages import parse_tool_arguments, tools_schema_version
 
+logger = logging.getLogger(__name__)
+
 REASONING_MODES = ("think", "field", "drop")
-_EPISODE_KEYS = ("episode_id", "station_id", "split_group", "model", "prompt_version", "best_exp_id")
+HINT_LEAK_MODES = ("drop", "keep")
+# Older schemas that only lack optional arguments: every call recorded with them is valid today.
+_COMPATIBLE_SCHEMA_VERSIONS = {"sha256:1dc26234599001bb"}  # before apply_patch(target_region)
+_EPISODE_KEYS = ("episode_id", "station_id", "split_group", "model", "prompt_version", "best_exp_id", "policy")
 
 
 def episode_to_sft_samples(
@@ -30,6 +37,8 @@ def episode_to_sft_samples(
     *,
     reasoning_mode: str = "think",
     tools: Optional[List[Dict[str, Any]]] = None,
+    strip_external_hints: bool = True,
+    hint_leaks: str = "drop",
 ) -> List[Dict[str, Any]]:
     """Convert every segment of one trace record.
 
@@ -39,26 +48,45 @@ def episode_to_sft_samples(
             silently ignores it), "drop" removes reasoning.
         tools: Schemas to attach. Defaults to the current ones, which must match the version
             recorded in the trace.
+        strip_external_hints: Remove the block of external hints from the prompts, so that the student learns
+            to act without it. Raises ValueError if a prompt that had one has no intact block.
+        hint_leaks: After stripping, some samples may still refer to the hints, in the reasoning or through a
+            hypothesis in the lineage table. "drop" leaves these samples out, because they teach citing
+            sources that are not there; "keep" marks them with ``metadata["hint_leaks"]``.
 
     Returns:
         Samples with `messages`, `tools`, a `loss_mask` aligned with `messages`, and `metadata`.
     """
     if reasoning_mode not in REASONING_MODES:
         raise ValueError(f"reasoning_mode must be one of {REASONING_MODES}, got '{reasoning_mode}'.")
+    if hint_leaks not in HINT_LEAK_MODES:
+        raise ValueError(f"hint_leaks must be one of {HINT_LEAK_MODES}, got '{hint_leaks}'.")
     if tools is None:
         tools = OPENAI_TOOL_SCHEMAS
         recorded, current = episode.get("tools_schema_version"), tools_schema_version(tools)
-        if recorded != current:
+        if recorded != current and recorded not in _COMPATIBLE_SCHEMA_VERSIONS:
             raise ValueError(f"Trace used tool schemas {recorded}, current are {current}; pass the original `tools`.")
 
     samples = []
+    hint_metas: List[Dict[str, Any]] = []  # a citation can come from any earlier segment, through the lineage table
     for segment in episode["segments"]:
-        kept, dropped = _drop_format_error_turns(segment["messages"])
+        messages = segment["messages"]
+        if strip_external_hints and "external_hints_meta" in segment:
+            hint_metas.append(segment["external_hints_meta"])
+            messages = [{**m, "content": strip_block(m["content"])} if i == 1 else m for i, m in enumerate(messages)]
+        kept, dropped = _drop_format_error_turns(messages)
         if not any(m["role"] == "assistant" for m in kept):
             continue
         metadata = {k: episode[k] for k in _EPISODE_KEYS if k in episode}
         metadata.update({k: v for k, v in segment.items() if k != "messages"})
         metadata["dropped_turns"] = dropped
+        if strip_external_hints:
+            metadata.pop("external_hints_meta", None)
+            leaks = find_leaks(_model_text(kept), hint_metas) if hint_metas else []
+            if leaks and hint_leaks == "drop":
+                continue
+            if leaks:
+                metadata["hint_leaks"] = leaks
         samples.append(
             {
                 "messages": [_to_template_message(m, reasoning_mode) for m in kept],
@@ -75,19 +103,43 @@ def convert_trace_file(
     output_path: Union[str, Path],
     *,
     reasoning_mode: str = "think",
+    strip_external_hints: bool = True,
+    hint_leaks: str = "drop",
 ) -> int:
-    """Convert a trace.jsonl file and return the number of samples written."""
+    """Convert a trace.jsonl file and return the number of samples written.
+
+    See ``episode_to_sft_samples`` for the options. Samples dropped for citing hints are logged.
+    """
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    count = 0
+    count = leaking = 0
     with Path(trace_path).open(encoding="utf-8") as source, output.open("w", encoding="utf-8") as sink:
         for line in source:
             if not line.strip():
                 continue
-            for sample in episode_to_sft_samples(json.loads(line), reasoning_mode=reasoning_mode):
+            samples = episode_to_sft_samples(
+                json.loads(line), reasoning_mode=reasoning_mode, strip_external_hints=strip_external_hints, hint_leaks="keep"
+            )
+            for sample in samples:
+                if hint_leaks == "drop" and "hint_leaks" in sample["metadata"]:
+                    leaking += 1
+                    continue
                 sink.write(json.dumps(sample, ensure_ascii=False) + "\n")
                 count += 1
+    if leaking:
+        logger.warning("Left out %d of %d samples that refer to the external hints", leaking, leaking + count)
     return count
+
+
+def _model_text(messages: List[Dict[str, Any]]) -> str:
+    """Everything written by the model: its own turns, and its hypotheses in the lineage table of the prompt."""
+    parts = [messages[1]["content"]]
+    for message in messages:
+        if message["role"] == "assistant":
+            parts += [message.get("reasoning") or "", message.get("content") or ""]
+            for tool_call in message.get("tool_calls", []):
+                parts += map(str, (parse_tool_arguments(tool_call["function"]["arguments"]) or {}).values())
+    return "\n".join(parts)
 
 
 def _drop_format_error_turns(messages: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], int]:
@@ -126,13 +178,23 @@ def _to_template_message(message: Dict[str, Any], reasoning_mode: str) -> Dict[s
     return item
 
 
+def add_hint_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--strip-external-hints", action=argparse.BooleanOptionalAction, default=True,
+                        help="remove paper cards and skills from the prompts")
+    parser.add_argument("--hint-leaks", choices=HINT_LEAK_MODES, default="drop",
+                        help="samples that still refer to them (default: leave out)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export trace.jsonl segments as Qwen SFT samples.")
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
+    add_hint_arguments(parser)
     args = parser.parse_args()
-    count = convert_trace_file(args.trace, args.output, reasoning_mode=args.reasoning_mode)
+    count = convert_trace_file(
+        args.trace, args.output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints, hint_leaks=args.hint_leaks
+    )
     print(f"Wrote {count} samples to {args.output}")
 
 

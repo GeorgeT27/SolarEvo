@@ -31,12 +31,21 @@ from runtime_fixtures import MODEL_REL, act, call, finish, patch, verify
 from solarevo.cli import main
 from solarevo.episode import Components, ConfigError, EpisodeConfig
 from solarevo.runtime import TraceLogger
+from solarevo.runtime.prompts import SYSTEM_PROMPT
 from solarevo.verifiers.l1_contract import L1SetupError
 from solarevo.verifiers.l2_proxy_runner import L2RunResult
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = "sk-test-0123456789abcdef"
 METRICS = {"ods_ultra_short": 80.0, "ods_short": 81.0, "nanwang_ultra_short": 82.0, "nanwang_short": None}
+PROBE = {"inputs": [{"name": "general_ghi_predict", "status": "unused", "drop": 0.0},
+                    {"name": "observe_power", "status": "used", "drop": 4.0}]}
+CARD = """---
+title: "Cross attention for known future weather"
+symptoms: [unused_input]
+---
+Let forecast steps attend to embedded future irradiance.
+"""
 GOOD_EPISODE = [act(patch()), act(verify("l1")), act(verify("l2")), act(finish("exp_1"))]
 
 
@@ -75,6 +84,8 @@ class FakeWorld:
         self.pause = 0.0
         self.l1: Callable[..., Tuple[bool, Dict[str, Any]]] = lambda workspace, node: (True, {"model_class": "M6"})
         self.baseline_result: Dict[str, Any] = {"ok": True, "metrics": METRICS}
+        self.baseline_scores: Callable[[Any], Dict[str, Any]] = lambda config: {}
+        self.probe: Callable[..., Dict[str, Any]] = lambda workspace, run, config: PROBE
         self.python = {"python": "3.12", "missing": [], "torch": "2.5.1", "cuda_devices": 0}
 
     def components(self) -> Components:
@@ -83,6 +94,7 @@ class FakeWorld:
             make_l1_verifier=lambda: self.l1,
             run_baseline=self.run_baseline,
             make_l2_verifier=self.make_l2_verifier,
+            run_probe=lambda *arguments: self.probe(*arguments),
             probe_python=lambda: self.python,
         )
 
@@ -94,7 +106,8 @@ class FakeWorld:
         with self.lock:
             self.baselines.append(config)
         time.sleep(self.pause)
-        return L2RunResult(run_dir=workspace, log_path=workspace / "log", duration_s=0.1, **self.baseline_result)
+        result = {**self.baseline_result, "metrics": {**self.baseline_result.get("metrics", {}), **self.baseline_scores(config)}}
+        return L2RunResult(run_dir=workspace, log_path=workspace / "log", duration_s=0.1, **result)
 
     def make_l2_verifier(self, config: Any, baseline: Any, *, on_l2_complete: Any, pre_run_check: Any) -> Any:
         def run(workspace: Path, node: Any) -> Tuple[bool, Dict[str, Any]]:
@@ -135,10 +148,12 @@ class CliCase(unittest.TestCase):
         self.world = FakeWorld()
         self.config: Dict[str, Any] = {
             "target_repo": str(self.repo), "train_dir": str(self.root / "train"), "valid_dir": str(self.root / "valid"),
-            "runs_root": str(self.runs), "model": "deepseek-test", "station_id": "s1"}
+            "runs_root": str(self.runs), "model": "deepseek-test", "station_id": "s1", "noise_seeds": 1}
         environment = mock.patch.dict(os.environ, {"OPENAI_API_KEY": KEY})
         environment.start()
         self.addCleanup(environment.stop)
+        # A shell starts background jobs with SIGINT ignored, and the tests may be one.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
 
     def write(self, name: str, value: Any) -> str:
         path = self.root / name
@@ -333,6 +348,104 @@ class TestRun(CliCase):
     def test_no_improvement_counts_as_zero_gain(self) -> None:
         self.world.script = lambda config: [act(finish("exp_0"))]
         self.assertEqual(json.loads(self.run_cli()[1])["delta_gain"], 0.0)
+
+
+class TestPolicy(CliCase):
+    def prompts(self) -> List[str]:
+        return [message["content"] for message in self.records()[-1]["segments"][0]["messages"][:2]]
+
+    def library(self) -> str:
+        kb = self.root / "kb"
+        kb.mkdir(exist_ok=True)
+        (kb / "cross.md").write_text(CARD, encoding="utf-8")
+        return str(kb)
+
+    def test_policy_is_on_by_default_and_can_be_turned_off(self) -> None:
+        self.assertEqual(self.run_cli()[0], 0)
+        system, user = self.prompts()
+        self.assertIn("two candidate", system)
+        self.assertIn("unexplored: norm_embed", user)
+        self.assertEqual(self.records()[-1]["policy"], "dual_track")
+        version = self.records()[-1]["prompt_version"]
+        self.assertEqual(self.run_cli("--policy", "base")[0], 0)
+        system, user = self.prompts()
+        self.assertEqual(system, SYSTEM_PROMPT)
+        self.assertNotIn("unexplored", user)
+        self.assertNotIn("region |", user)
+        self.assertEqual(self.records()[-1]["policy"], "base")
+        self.assertNotEqual(self.records()[-1]["prompt_version"], version)
+
+    def test_noise_of_the_seeds_sets_the_dead_zone_once(self) -> None:
+        scores = {42: 80.0, 43: 80.8, 44: 79.2}
+        self.world.baseline_scores = lambda config: {name: scores[config.seed] for name, value in METRICS.items() if value}
+        for cached in (False, True):
+            code, out, err = self.run_cli(noise_seeds=3)
+            self.assertEqual(code, 0, err)
+            summary = json.loads(out)
+            self.assertEqual((summary["baseline_cached"], summary["significance_delta"]), (cached, 0.0141))
+            self.assertIn("within ±0.0141 is noise", self.prompts()[1])
+        self.assertEqual([config.seed for config in self.world.baselines], [42, 43, 44])
+
+    def test_the_best_version_must_beat_the_noise(self) -> None:
+        self.world.script = lambda config: [*GOOD_EPISODE[:3], act(verify("l2"))]
+        for delta, best in ((0.002, "exp_1"), (0.02, "exp_0")):
+            _, out, _ = self.run_cli("--significance-delta", str(delta), max_trials=1)
+            self.assertEqual(json.loads(out)["best_exp_id"], best)
+
+    def test_fixed_dead_zone_saves_the_extra_seeds(self) -> None:
+        code, out, _ = self.run_cli("--significance-delta", "0.005", noise_seeds=3)
+        self.assertEqual((code, json.loads(out)["significance_delta"], len(self.world.baselines)), (0, 0.005, 1))
+
+    def test_probe_is_cached_with_the_baseline(self) -> None:
+        self.world.probe = mock.Mock(return_value=PROBE)
+        for _ in range(2):
+            self.assertEqual(self.run_cli("--enable-sensitivity-probe")[0], 0)
+            self.assertIn("unused_input: exp_0 does not use, given its other inputs: general_ghi_predict", self.prompts()[1])
+        self.assertEqual(self.world.probe.call_count, 1)
+        self.assertEqual(self.run_cli()[0], 0)
+        self.assertNotIn("unused_input", self.prompts()[1])
+        self.assertEqual(self.world.probe.call_count, 1)
+
+    def test_a_failed_probe_does_not_stop_the_episode(self) -> None:
+        self.world.probe = mock.Mock(side_effect=RuntimeError("no checkpoint"))
+        code, _, err = self.run_cli("--enable-sensitivity-probe")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("unused_input", self.prompts()[1])
+
+    def test_paper_cards_reach_the_prompt_but_not_the_training_data(self) -> None:
+        code, _, err = self.run_cli("--enable-sensitivity-probe", "--paper-kb", self.library())
+        self.assertEqual(code, 0, err)
+        self.assertIn("Cross attention for known future weather", self.prompts()[1])
+        self.assertEqual(self.records()[0]["segments"][0]["external_hints_meta"]["items"][0]["id"], "cross")
+        output = self.root / "sft.jsonl"
+        self.assertEqual(self.cli("export-sft", str(self.trace), str(output))[0], 0)
+        self.assertNotIn("known future weather", output.read_text(encoding="utf-8"))
+        self.assertIn("unexplored", output.read_text(encoding="utf-8"))
+        self.assertEqual(self.cli("export-sft", str(self.trace), str(output), "--no-strip-external-hints")[0], 0)
+        self.assertIn("known future weather", output.read_text(encoding="utf-8"))
+
+    def test_paper_cards_without_the_policy(self) -> None:
+        self.assertEqual(self.run_cli("--enable-sensitivity-probe", "--paper-kb", self.library(), "--policy", "base")[0], 0)
+        self.assertIn("Cross attention for known future weather", self.prompts()[1])
+        self.assertNotIn("unexplored", self.prompts()[1])
+
+    def test_bad_values_are_usage_errors(self) -> None:
+        for config, text in (({"paper_kb": str(self.root)}, "No cards"), ({"policy": "wild"}, "policy"), ({"noise_seeds": 0}, "noise_seeds"),
+                             ({"significance_delta": -1}, "significance_delta")):
+            code, _, err = self.run_cli(**config)
+            self.assertEqual(code, 2, err)
+            self.assertIn(text, err)
+
+    def test_check_paper_kb(self) -> None:
+        code, out, _ = self.cli("check-paper-kb", self.library())
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"cross +\d+ tokens +unused_input")
+        self.assertRegex(out, r"no card for:.*ramp_late")
+        self.assertNotRegex(out, r"no card for:.*unused_input")
+        (self.root / "kb/bad.md").write_text("no header", encoding="utf-8")
+        code, _, err = self.cli("check-paper-kb", self.library())
+        self.assertEqual(code, 2)
+        self.assertIn("bad.md", err)
 
 
 class TestKeySafety(CliCase):

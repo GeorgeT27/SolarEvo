@@ -31,6 +31,17 @@ class FailureTag(str, Enum):
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
 
 
+class Region(str, Enum):
+    """Parts of a forecasting model that a patch can target."""
+
+    NORM_EMBED = "norm_embed"
+    BACKBONE_BLOCK = "backbone_block"
+    COVARIATE_FUSION = "covariate_fusion"
+    LOSS_HEAD = "loss_head"
+    MACRO_TOPOLOGY = "macro_topology"
+    REGULARIZATION_CAPACITY = "regularization_capacity"
+
+
 # Sections of a two-layer diagnosis (solarevo/diagnose/pv_diagnose.py). The first one is the default.
 DIAGNOSIS_SECTIONS = ("summary", "hourly", "stations", "worst_cases", "compare")
 

@@ -152,6 +152,30 @@ class TestSummary(DiagnoseCase):
         for name, value in expected.items():
             self.assertAlmostEqual(clear["mse_share_pct"][name], 100 * value / mse, delta=0.51)
 
+    def test_rescale_share(self) -> None:
+        """What stretching around the mean removes: all of a pure scaling error, none of the best forecast's error."""
+        rng = np.random.default_rng(3)
+
+        def share(predict: Any) -> int:
+            return summary_of(make_frame(predict=predict))["regime_breakdown"]["clear_sky"]["rescale_share_pct"]
+
+        day_mean = 0.8 * np.mean(np.clip(np.sin((np.arange(360, 1200, STEP) - 360) / 720 * np.pi), 0, None))
+        self.assertAlmostEqual(share(lambda true, minutes, lead: day_mean + 0.5 * (true - day_mean)), 100, delta=1)
+        self.assertAlmostEqual(share(lambda true, minutes, lead: day_mean + 1.5 * (true - day_mean)), -100, delta=1)  # too lively
+        frame = make_frame(predict=lambda true, minutes, lead: true)
+        # The truth gets noise that the forecast cannot know: the forecast is flatter, and rightly so.
+        frame["observe_power_future"] = [row + 50 * rng.normal(0, 0.1, len(row)) for row in frame["observe_power_future"]]
+        self.assertAlmostEqual(summary_of(frame)["regime_breakdown"]["clear_sky"]["rescale_share_pct"], 0, delta=1)
+
+    def test_shift_share(self) -> None:
+        def ramp(delay_steps: int) -> Dict[str, Any]:
+            frame = make_frame(cloudy_sky, lambda true, minutes, lead: cloudy_sky(minutes - delay_steps * STEP))
+            return summary_of(frame)["regime_breakdown"]["cloudy_ramp"]
+
+        self.assertEqual(ramp(3)["shift_share_pct"], 100)
+        self.assertEqual(ramp(-2)["shift_share_pct"], 100)
+        self.assertNotIn("shift_share_pct", ramp(0))
+
     def test_ramp_lag_and_direction(self) -> None:
         def ramp(delay_steps: int) -> Dict[str, Any]:
             frame = make_frame(cloudy_sky, lambda true, minutes, lead: cloudy_sky(minutes - delay_steps * STEP))

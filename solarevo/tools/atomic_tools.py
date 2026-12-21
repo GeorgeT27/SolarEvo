@@ -3,7 +3,7 @@
 Tools:
 1. get_diagnosis(exp_id, section="summary")
 2. read_code(path, start_line, end_line)
-3. apply_patch(file_path, mode, action_type, hypothesis, replacement, target_block=None)
+3. apply_patch(file_path, mode, action_type, hypothesis, replacement, target_block=None, target_region=None)
 4. verify_and_run(mode, exp_id=None)
 5. rollback_or_finish(mode, target_exp_id, summary)
 """
@@ -17,7 +17,15 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .context import ExperimentNode, ToolContext
-from .protocol import DIAGNOSIS_SECTIONS, ActionType, FailureTag, ToolResponse, diagnosis_sections, truncate_traceback
+from .protocol import (
+    DIAGNOSIS_SECTIONS,
+    ActionType,
+    FailureTag,
+    Region,
+    ToolResponse,
+    diagnosis_sections,
+    truncate_traceback,
+)
 from .schemas import OPENAI_TOOL_SCHEMAS
 
 MAX_READ_LINES = 120
@@ -115,6 +123,7 @@ def apply_patch(
     hypothesis: str,
     replacement: str,
     target_block: Optional[str] = None,
+    target_region: Optional[str] = None,
 ) -> ToolResponse:
     """Tool 3: Apply a hypothesis-bound edit inside the mutable whitelist and snapshot it."""
     if action_type not in (ActionType.FOLLOW_UP.value, ActionType.COMPOSITION.value):
@@ -132,6 +141,10 @@ def apply_patch(
         )
     if mode not in ("replace_block", "write_file"):
         return _fail(ctx, "INVALID_MODE", f"mode must be 'replace_block' or 'write_file', got '{mode}'.")
+
+    regions = [region.value for region in Region]
+    if target_region is not None and target_region not in regions:
+        return _fail(ctx, "INVALID_TARGET_REGION", f"target_region must be one of {regions}, got '{target_region}'.")
 
     resolved, err_msg = ctx.resolve_safe_path(file_path, for_write=True)
     if err_msg or resolved is None:
@@ -182,6 +195,7 @@ def apply_patch(
         changed_files=[file_path],
         diff_summary=diff_summary,
         l1_passed=False,
+        target_region=target_region,
     )
     ctx.lineage[new_exp_id] = node
     ctx.current_exp_id = new_exp_id

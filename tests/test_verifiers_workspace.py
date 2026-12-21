@@ -477,6 +477,13 @@ class TestBaselineCache(TempDirCase):
         entry = self.cache.get_or_compute(fp, lambda: (METRICS, DIAGNOSIS))
         self.assertEqual(entry, self.cache.get(fp))
 
+    def test_extras_are_kept(self) -> None:
+        fp = self.fingerprint()
+        entry = self.cache.get_or_compute(fp, lambda: (METRICS, DIAGNOSIS, {"noise": {"gain": 0.01}}))
+        self.assertEqual(entry.extras, {"noise": {"gain": 0.01}})
+        self.assertEqual(self.cache.get(fp), entry)
+        self.assertEqual(self.cache.put(fp, METRICS, DIAGNOSIS).extras, {})
+
     def test_put_rejects_invalid_values_and_leaves_no_files(self) -> None:
         fp = self.fingerprint()
         for metrics, diagnosis, error in (

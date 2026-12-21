@@ -18,6 +18,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, get_args, get_type_hints
 
+from solarevo.autoresearch.noise import estimate_noise
+from solarevo.autoresearch.policy_prompts import DUAL_TRACK_PROMPT
+from solarevo.autoresearch.research_context import ResearchContext
+from solarevo.autoresearch.roi_ledger import Noise
+from solarevo.paper_rag import CardError, MethodCard, PaperHints, load_cards
 from solarevo.runtime import SolarEvoEnv, TraceLogger
 from solarevo.runtime.llm_client import OpenAIChatClient
 from solarevo.runtime.prompts import SYSTEM_PROMPT
@@ -30,7 +35,7 @@ from solarevo.verifiers.workspace import BaselineCache, BaselineEntry, Workspace
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "sha256:" + hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
+POLICIES = {"dual_track": DUAL_TRACK_PROMPT, "base": SYSTEM_PROMPT}
 
 
 class ConfigError(ValueError):
@@ -65,6 +70,12 @@ class EpisodeConfig:
     max_trials: int = 5
     max_l1_retries: int = 3
     max_turns: int = 60
+
+    policy: str = "dual_track"  # "base" is the plain prompt without ledger and attribution, for comparison
+    paper_kb: Optional[str] = None  # directory of paper cards
+    enable_sensitivity_probe: bool = False
+    noise_seeds: int = 3  # trainings of exp_0 with different seeds, once per baseline, to measure the noise
+    significance_delta: Optional[float] = None  # None: from noise_seeds
 
     epochs: float = 3.0
     max_steps: Optional[int] = None  # of L2 training; takes precedence over epochs
@@ -107,11 +118,16 @@ class EpisodeConfig:
         for name in ("target_repo", "train_dir", "valid_dir"):
             if not Path(getattr(self, name)).exists():
                 raise ConfigError(f"{name} does not exist: {getattr(self, name)}")
-        for name in ("max_trials", "max_turns"):
+        for name in ("max_trials", "max_turns", "noise_seeds"):
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name} must be at least 1")
         if self.max_l1_retries < 0:
             raise ConfigError("max_l1_retries must not be negative")
+        if self.policy not in POLICIES:
+            raise ConfigError(f"policy must be one of {', '.join(POLICIES)}")
+        if self.significance_delta is not None and self.significance_delta < 0:
+            raise ConfigError("significance_delta must not be negative")
+        self.paper_cards()
         try:
             self.workspace_manager()
             self.l2_config()
@@ -121,6 +137,12 @@ class EpisodeConfig:
     @property
     def trace_path(self) -> Path:
         return Path(self.trace_out or Path(self.runs_root, "trace.jsonl"))
+
+    def paper_cards(self) -> List[MethodCard]:
+        try:
+            return load_cards(self.paper_kb) if self.paper_kb else []
+        except CardError as exc:
+            raise ConfigError(f"paper_kb: {exc}") from exc
 
     def workspace_manager(self) -> WorkspaceManager:
         return WorkspaceManager(self.target_repo, self.runs_root, self.base_model, keep_mutable=self.keep_mutable)
@@ -140,7 +162,7 @@ class EpisodeConfig:
         )
 
 
-_PATHS = {"target_repo", "train_dir", "valid_dir", "runs_root", "trace_out", "cache_dir"}
+_PATHS = {"target_repo", "train_dir", "valid_dir", "runs_root", "trace_out", "cache_dir", "paper_kb"}
 
 
 def _cast(name: str, hint: Any, value: Any) -> Any:
@@ -174,6 +196,12 @@ def _run_baseline(workspace: Path, config: L2ProxyConfig) -> L2RunResult:
     return run_l2_proxy(workspace, config, "exp_0")
 
 
+def _run_probe(workspace: Path, run: L2RunResult, config: L2ProxyConfig) -> Dict[str, Any]:
+    from solarevo.diagnose.sensitivity_probe import run_sensitivity_probe
+
+    return run_sensitivity_probe(workspace, run, config)
+
+
 def _probe_python() -> Dict[str, Any]:
     from solarevo.check_env import probe_python
 
@@ -192,6 +220,7 @@ class Components:
     make_l1_verifier: Callable[[], L1VerifierFn] = make_l1_verifier
     run_baseline: Callable[[Path, L2ProxyConfig], L2RunResult] = _run_baseline
     make_l2_verifier: Callable[..., L2VerifierFn] = make_l2_verifier
+    run_probe: Callable[[Path, L2RunResult, L2ProxyConfig], Dict[str, Any]] = _run_probe
     probe_python: Callable[[], Dict[str, Any]] = _probe_python
 
 
@@ -227,6 +256,7 @@ def run_episode(
     manager = config.workspace_manager()
     l2_config = config.l2_config()
     diagnosis = _diagnosis_module()
+    cards = config.paper_cards()
 
     with manager.session(config.episode_id) as workspace:
         episode_id = workspace.parent.name
@@ -235,24 +265,37 @@ def run_episode(
         baseline, cached = _baseline(config, l2_config, components, workspace, manager.mutable_rel, diagnosis)
         logger.info("%s: baseline %s, starting the episode", episode_id, "from cache" if cached else "computed")
 
+        noise = Noise(**baseline.extras["noise"])
         ctx = ToolContext(
             workspace,
             diagnoses={"exp_0": baseline.diagnosis} if baseline.diagnosis else {},
             max_trials=config.max_trials,
             max_l1_retries=config.max_l1_retries,
+            significance_delta=noise.gain,
             l1_verifier=components.make_l1_verifier(),
         )
         callback = diagnosis.make_l2_diagnosis_callback(ctx, covariates=config.valid_dir) if diagnosis else None
         ctx.l2_verifier = components.make_l2_verifier(
             l2_config, baseline.metrics, on_l2_complete=callback, pre_run_check=manager.verify_frozen
         )
+        system_prompt = POLICIES[config.policy]
         metadata = {
             "episode_id": episode_id,
             "station_id": config.station_id,
             "split_group": config.split_group,
-            "prompt_version": PROMPT_VERSION,
+            "policy": config.policy,
+            "prompt_version": "sha256:" + hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16],
+            "significance_delta": round(noise.gain, 4),
         }
-        env = SolarEvoEnv(ctx, metadata=metadata, max_steps=config.max_turns)
+        env = SolarEvoEnv(
+            ctx,
+            metadata=metadata,
+            system_prompt=system_prompt,
+            max_steps=config.max_turns,
+            context_provider=ResearchContext(
+                noise=noise, probe=baseline.extras.get("probe"), hints=PaperHints(cards) if cards else None, notes=config.policy != "base"
+            ),
+        )
         try:
             record = OpenAIRunner(env, client, trace).run()
         finally:
@@ -273,6 +316,7 @@ def run_episode(
         # Every patch is a new experiment, so these count single L1 attempts.
         "l1_checked": sum(node.l1_passed or node.failure_tag is not None for node in nodes),
         "l1_passed": sum(node.l1_passed for node in nodes),
+        "significance_delta": round(noise.gain, 4),
         "baseline_cached": cached,
         "trace_path": str(config.trace_path),
     }
@@ -299,31 +343,51 @@ def _baseline(
     model_rel: str,
     diagnosis: Optional[ModuleType],
 ) -> Tuple[BaselineEntry, bool]:
-    """Scores and diagnosis of exp_0 from the cache, or from one proxy run. The flag tells which."""
+    """Scores, diagnosis, noise and probe of exp_0, from the cache or from new proxy runs. The flag tells which."""
     computed = False
+    seeds = config.noise_seeds if config.significance_delta is None else 1
 
-    def compute() -> Tuple[Mapping[str, Optional[float]], Mapping[str, Any]]:
+    def diagnose(run: L2RunResult) -> Dict[str, Any]:
+        if diagnosis is None or run.pred_parquet_path is None:
+            return {}
+        return diagnosis.build_diagnosis(run.pred_parquet_path, metrics=run.metrics, covariates=config.valid_dir)
+
+    def compute() -> Tuple[Mapping[str, Any], ...]:
         nonlocal computed
         computed = True
-        logger.info("%s: no cached baseline, training exp_0 once", workspace.parent.name)
+        logger.info("%s: no cached baseline, training exp_0 with %d seed(s)", workspace.parent.name, seeds)
         run = components.run_baseline(workspace, l2_config).raise_for_failure()
-        if diagnosis is None or run.pred_parquet_path is None:
-            return run.metrics, {}
-        return run.metrics, diagnosis.build_diagnosis(run.pred_parquet_path, metrics=run.metrics, covariates=config.valid_dir)
+        bundle = diagnose(run)
+        extras: Dict[str, Any] = {}
+        if config.enable_sensitivity_probe:
+            try:
+                extras["probe"] = components.run_probe(workspace, run, l2_config)
+            except Exception as exc:  # optional information
+                logger.warning("%s: no sensitivity probe: %s", workspace.parent.name, exc)
+        runs = [(run.metrics, bundle.get("summary", {}))]
+        for offset in range(1, seeds):
+            other = components.run_baseline(workspace, dataclasses.replace(l2_config, seed=l2_config.seed + offset)).raise_for_failure()
+            runs.append((other.metrics, diagnose(other).get("summary", {})))
+        extras["noise"] = estimate_noise(runs, l2_config).to_dict()
+        return run.metrics, bundle, extras
 
     cache = BaselineCache(config.cache_dir or Path(config.runs_root, "baseline_cache"))
     code = [workspace / "pipelines", workspace / "interfaces"]
     if diagnosis is not None:
         code.append(Path(diagnosis.__file__).parent)  # a changed diagnosis must not be served from the cache
+    code.append(Path(estimate_noise.__code__.co_filename).parent)
     fingerprint = cache.fingerprint(
         station_id=config.station_id,
         split=config.split_group,
         data_files={"train": [config.train_dir], "valid": [config.valid_dir]},
-        proxy_config=l2_config.score_settings(),
+        proxy_config={**l2_config.score_settings(), "noise_seeds": seeds, "probe": config.enable_sensitivity_probe},
         model_dir=workspace / model_rel,
         extra_code_dirs=code,
     )
     entry = cache.get_or_compute(fingerprint, compute)
+    if config.significance_delta is not None:
+        noise = {**entry.extras["noise"], "gain": config.significance_delta}
+        entry = dataclasses.replace(entry, extras={**entry.extras, "noise": noise})
     return entry, not computed
 
 

@@ -25,6 +25,8 @@ class ExperimentNode:
     delta_gain: Optional[float] = None
     failure_tag: Optional[str] = None
     snapshot_dir: Optional[str] = None
+    target_region: Optional[str] = None  # a protocol.Region value
+    slice_effect: Optional[str] = None  # e.g. "clear:+0.10,ramp:-1.40", change of nRMSE in % of capacity
 
 
 # Callable signatures for pluggable L1 / L2 / L3 verifiers

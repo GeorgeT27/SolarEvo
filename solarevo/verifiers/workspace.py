@@ -26,7 +26,7 @@ import tempfile
 import threading
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple, Union
@@ -283,6 +283,7 @@ class BaselineEntry:
     fingerprint: str
     metrics: Dict[str, Optional[float]]
     diagnosis: Dict[str, Any]
+    extras: Dict[str, Any] = field(default_factory=dict)  # other results of the same run, e.g. seed noise
 
 
 class BaselineCache:
@@ -345,10 +346,15 @@ class BaselineCache:
             metrics = _checked_metrics(payload.get("metrics"))
         except (TypeError, ValueError):
             return None
-        return BaselineEntry(fingerprint, metrics, payload["diagnosis"])
+        extras = payload.get("extras")
+        return BaselineEntry(fingerprint, metrics, payload["diagnosis"], extras if isinstance(extras, dict) else {})
 
     def put(
-        self, fingerprint: str, metrics: Mapping[str, Optional[float]], diagnosis: Mapping[str, Any]
+        self,
+        fingerprint: str,
+        metrics: Mapping[str, Optional[float]],
+        diagnosis: Mapping[str, Any],
+        extras: Optional[Mapping[str, Any]] = None,
     ) -> BaselineEntry:
         """Atomically write one entry. All four boards must be present; use None for "no score"."""
         path = self._path(fingerprint)
@@ -358,6 +364,7 @@ class BaselineCache:
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "metrics": _checked_metrics(metrics),
             "diagnosis": dict(diagnosis),
+            "extras": dict(extras or {}),
         }
         text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2)
         # Same directory as the target: os.replace is atomic only within one filesystem.
@@ -372,12 +379,13 @@ class BaselineCache:
             Path(temp_name).unlink(missing_ok=True)
             raise
         # Return what a later get() returns (for example tuples become lists).
-        return BaselineEntry(fingerprint, payload["metrics"], json.loads(text)["diagnosis"])
+        stored = json.loads(text)
+        return BaselineEntry(fingerprint, payload["metrics"], stored["diagnosis"], stored["extras"])
 
     def get_or_compute(
-        self, fingerprint: str, compute: Callable[[], Tuple[Mapping[str, Optional[float]], Mapping[str, Any]]]
+        self, fingerprint: str, compute: Callable[[], Tuple[Mapping[str, Any], ...]]
     ) -> BaselineEntry:
-        """Return the cached entry, or run ``compute() -> (metrics, diagnosis)`` once and cache it.
+        """Return the cached entry, or run ``compute() -> (metrics, diagnosis[, extras])`` once and cache it.
 
         Concurrent callers with the same fingerprint wait for the running computation, so ``compute``
         needs its own timeout. If it raises, nothing is cached and the next waiter tries again.

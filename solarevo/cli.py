@@ -1,4 +1,4 @@
-"""Command line of SolarEvo: ``solarevo run | batch | check-env | export-sft``.
+"""Command line of SolarEvo: ``solarevo run | batch | check-env | check-paper-kb | export-sft``.
 
 Only parses arguments and prints; the work is in ``solarevo.episode`` and ``solarevo.check_env``.
 Results go to stdout as one JSON object per line, progress and errors to stderr.
@@ -19,9 +19,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
+from solarevo.autoresearch.regions import Symptom
 from solarevo.check_env import check_environment
-from solarevo.episode import Components, ConfigError, EpisodeConfig, parse_gpus, run_batch, run_episode
-from solarevo.runtime.sft_export import REASONING_MODES, convert_trace_file
+from solarevo.episode import POLICIES, Components, ConfigError, EpisodeConfig, parse_gpus, run_batch, run_episode
+from solarevo.paper_rag.cards import CardError, load_cards
+from solarevo.paper_rag.hints import estimate_tokens
+from solarevo.runtime.sft_export import REASONING_MODES, add_hint_arguments, convert_trace_file
 from solarevo.runtime.trace_logger import mask_secrets
 
 
@@ -48,10 +51,14 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--skip-llm", action="store_true", help="do not contact the LLM server")
     _add_episode_options(check)
 
+    papers = commands.add_parser("check-paper-kb", help="check a directory of paper cards and show what they cover")
+    papers.add_argument("directory")
+
     export = commands.add_parser("export-sft", help="convert trace.jsonl to SFT samples")
     export.add_argument("trace")
     export.add_argument("output")
     export.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
+    add_hint_arguments(export)
     return parser
 
 
@@ -69,6 +76,11 @@ def _add_episode_options(parser: argparse.ArgumentParser) -> None:
     options.add_argument("--api-key-env", help="variable that holds the API key (default: OPENAI_API_KEY)")
     options.add_argument("--reasoning-field", help="field that returns earlier reasoning: reasoning_content (DeepSeek), reasoning (vLLM), none")
     options.add_argument("--max-trials", type=int)
+    options.add_argument("--policy", choices=list(POLICIES), help="dual_track (default), or base for the plain prompt")
+    options.add_argument("--paper-kb", help="directory of paper cards to show to the model")
+    options.add_argument("--enable-sensitivity-probe", action=argparse.BooleanOptionalAction, help="measure which inputs exp_0 uses")
+    options.add_argument("--noise-seeds", type=int, help="seeds to measure the score noise with, once per baseline (default: 3)")
+    options.add_argument("--significance-delta", type=float, help="fixed noise limit of delta_gain instead of a measured one")
     length = options.add_mutually_exclusive_group()
     length.add_argument("--epochs", type=float, help="length of an L2 run")
     length.add_argument("--max-steps", type=int, help="length of an L2 run in optimizer steps")
@@ -83,7 +95,7 @@ def main(argv: Optional[Sequence[str]] = None, *, components: Components = Compo
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     logging.getLogger("solarevo").setLevel(logging.INFO)
-    command = {"run": _run, "batch": _batch, "check-env": _check_env, "export-sft": _export_sft}[args.command]
+    command = {"run": _run, "batch": _batch, "check-env": _check_env, "check-paper-kb": _check_paper_kb, "export-sft": _export_sft}[args.command]
     try:
         with _sigterm_as_exception():
             return command(args, components)
@@ -143,6 +155,20 @@ def _check_env(args: argparse.Namespace, components: Components) -> int:
     return 1 if failed else 0
 
 
+def _check_paper_kb(args: argparse.Namespace, components: Components) -> int:
+    try:
+        cards = load_cards(args.directory)
+    except CardError as exc:
+        raise ConfigError(str(exc)) from exc
+    for card in cards:
+        symptoms = ", ".join(symptom.value for symptom in card.symptoms) or "(untagged: found by its words)"
+        print(f"{card.card_id:<24} {estimate_tokens(card.body):>4} tokens  {symptoms}")
+    missing = [symptom.value for symptom in Symptom if not any(symptom in card.symptoms for card in cards)]
+    if missing:
+        print(f"no card for: {', '.join(missing)}")
+    return 0
+
+
 def _export_sft(args: argparse.Namespace, components: Components) -> int:
     trace, output = Path(args.trace), Path(args.output)
     if not trace.is_file():
@@ -150,7 +176,9 @@ def _export_sft(args: argparse.Namespace, components: Components) -> int:
     if output.exists() and output.samefile(trace):
         raise ConfigError("The output would overwrite the trace")
     try:
-        count = convert_trace_file(trace, output, reasoning_mode=args.reasoning_mode)
+        count = convert_trace_file(
+            trace, output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints, hint_leaks=args.hint_leaks
+        )
     except (OSError, ValueError, KeyError) as exc:
         _error(f"{type(exc).__name__}: {exc}")
         return 1

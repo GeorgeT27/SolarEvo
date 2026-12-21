@@ -11,7 +11,7 @@
 - **业务锚点**：依托团队现有光伏预测底座 `NextGenPVForecast`，针对光伏强物理机理场景（昼夜周期、晴天平稳态 vs 多云/辐照度骤降突变态），自动化完成“机理诊断 → 假设提出 → 超参/模块/MoE 架构改写 → 沙盒验证”闭环。
 - **核心迁移目标**：
   - **现状痛点**：当前研发环境（“家内”）依赖 `8×V100 + H100` 部署 `DeepSeek-V4.1-flash` 等大算力条件，且重装 `claude-agent-sdk` 框架提示词厚重、外部依赖深，直接迁移至**南方电网（南网）离线受限生产现场**存在严重算力瓶颈与卡死风险。
-  - **终极产物**：在家内大算力环境通过自建沙盒（配合离线 PaSa 文献检索外挂）批量产出高质量多轮黄金轨迹，经外层自进化（SGPO）与内层后训练（SFT/DPO + GRPO，含 Experience Stripping 经验剥离），最终将 **专精 `Qwen 7B / 8B / 27B` + 极简纯 Python 内核 `SolarEvo`** 整体迁移至南网单卡/轻量节点高速运转。
+  - **终极产物**：在家内大算力环境通过自建沙盒（配合离线文献卡片外挂）批量产出高质量多轮黄金轨迹，经外层自进化（SGPO）与内层后训练（SFT/DPO + GRPO，含 Experience Stripping 经验剥离），最终将 **专精 `Qwen 7B / 8B / 27B` + 极简纯 Python 内核 `SolarEvo`** 整体迁移至南网单卡/轻量节点高速运转。
 
 ---
 
@@ -31,7 +31,7 @@
 | 阶段 | 核心任务 | 当前状态 |
 | :--- | :--- | :--- |
 | **Phase 1：极简沙盒与单 Agent 内核** | 受控 5 原子工具 + 通用 L1/L2 校验器 + 两层渐进式机理核 + 单 Agent State Folding 主循环 + `trace.jsonl` 落盘 + CLI | **已完成**（`tools/`、`verifiers/`、`diagnose/`、`runtime/`、`cli.py` 均已实现并通过测试） |
-| **Phase 1.5：Auto-Research 策略与离线 PaSa** | 双轨自由度探索 + 零重训数字化靶点（误差归因 / 推理敏感度探针 / `Target ROI Ledger`）+ 离线本地 PaSa 文献矿机 + Experience Stripping 导出 | **设计已定稿**（见 `doc/03_AUTORESEARCH_POLICY_SPEC.md`，待实施） |
+| **Phase 1.5：Auto-Research 策略与离线文献卡片** | 双轨自由度探索 + 零重训数字化靶点（误差归因 / 推理敏感度探针 / `Target ROI Ledger`）+ 离线文献卡片 + Experience Stripping 导出 | **已完成**（见 `doc/03_AUTORESEARCH_POLICY_SPEC.md`；策略效果待真实数据验证） |
 | **Phase 2：轨迹沉淀与物理 OOD 基准** | 依托 `eval_unified.py` 切分 Held-in (60%) / Dev (20%) / 冻结 OOD (20%) 场站 + 6 类步骤级失败自动归因 | 设计已定稿（见 `02_PHASE2_TO_4_ROADMAP.md`） |
 | **Phase 3：外层 SGPO 自进化** | 冻结 `DeepSeek V4.1`，复用 `pulsar/harness_optimization` 迭代 Skill 与光伏“机理→MoE”经验库 + Experience Stripping | 设计已定稿 |
 | **Phase 4：小模型 SFT/DPO + GRPO** | `Qwen3-8B` 混比冷启动 LoRA SFT/DPO + `veRL` 异步沙盒 Fold/ReSum-GRPO + OOD 终评验收 | 设计已定稿 |

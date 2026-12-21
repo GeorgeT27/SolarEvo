@@ -316,6 +316,7 @@ def _regimes(errors: _Errors, config: DiagnosisConfig) -> Dict[str, Any]:
                 **_masked_pair(errors, mask),
                 "ratio": _round(mask.sum() / day_count, 2),
                 "mse_share_pct": _mse_shares(errors.data.true[mask], errors.data.pred[mask]),
+                "rescale_share_pct": _rescale_share(errors.data.true[mask], errors.data.pred[mask]),
             }
     if "cloudy_ramp" in result:
         result["cloudy_ramp"].update(_ramp_timing(errors, config))
@@ -338,6 +339,19 @@ def _mse_shares(true: np.ndarray, pred: np.ndarray) -> Optional[Dict[str, Any]]:
     if mse <= NEGLIGIBLE**2:
         return None
     return {name: round(100 * part / mse) for name, part in (("bias2", bias), ("amplitude", amplitude), ("phase", phase))}
+
+
+def _rescale_share(true: np.ndarray, pred: np.ndarray) -> Optional[int]:
+    """Share of the MSE that stretching the curve around its mean would remove; negative if it must shrink.
+
+    Unlike the amplitude share this is 0 for the best possible forecast, which is flatter than the truth
+    because it cannot contain what nobody can know.
+    """
+    mse = ((pred - true) ** 2).mean()
+    if mse <= NEGLIGIBLE**2 or pred.std() <= NEGLIGIBLE:
+        return None
+    missing = ((pred - pred.mean()) * (true - true.mean())).mean() / pred.std() - pred.std()
+    return round(100 * math.copysign(missing**2, missing) / mse)
 
 
 def _ramp_timing(errors: _Errors, config: DiagnosisConfig) -> Dict[str, Any]:
@@ -366,10 +380,23 @@ def _ramp_timing(errors: _Errors, config: DiagnosisConfig) -> Dict[str, Any]:
     scores = [similarity(lag) for lag in lags]
     best = int(np.argmax(scores))
     moved, known = response(0)
+    lag = lags[best] if scores[best] >= 0.2 else None
     return {
-        "ramp_lag_steps": lags[best] if scores[best] >= 0.2 else None,
+        "ramp_lag_steps": lag,
+        "shift_share_pct": _shift_share(errors, lag) if lag else None,
         "ramp_dir_acc": _round((np.sign(moved[known]) == np.sign(change[known])).mean(), 2) if known.any() else None,
     }
+
+
+def _shift_share(errors: _Errors, lag: int) -> int:
+    """Share of the MSE around ramps that moving the forecast by ``lag`` steps removes; negative if it adds."""
+    steps = np.arange(errors.data.pred.shape[1]) + lag
+    inside = (steps >= 0) & (steps < len(steps))
+    shifted = np.full(errors.data.pred.shape, np.nan)
+    shifted[:, inside] = errors.data.pred[:, steps[inside]]
+    known = errors.ramp & np.isfinite(shifted)
+    before = errors.squared[known].sum()
+    return round(100 * (1 - ((shifted - errors.data.true)[known] ** 2).sum() / before)) if before > 0 else 0
 
 
 def _prompt_baseline(errors: _Errors) -> Optional[Dict[str, Any]]:

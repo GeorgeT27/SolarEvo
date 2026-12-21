@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence
 
 from solarevo.tools import ExperimentNode, TrajectoryBudget
 from solarevo.tools.protocol import diagnosis_sections
 
+from .external_hints import ExternalHints, wrap_block
 from .messages import compact_json
 
 # Deliberately says nothing about <think> tags: reasoning markup is model-specific and
@@ -38,18 +40,30 @@ NO_TOOL_CALL_NUDGE = (
 )
 
 LINEAGE_HEADER = "exp_id | parent | action_type | hypothesis_brief | L1 | delta_gain | tag"
+EXTENDED_LINEAGE_HEADER = "exp_id | parent | action_type | region | hypothesis_brief | L1 | delta_gain | slice_effect | tag"
 _BRIEF_CHARS = 80
 
 
-def render_lineage_row(node: ExperimentNode, parent_exp_id: Optional[str]) -> str:
+@dataclass(frozen=True)
+class PromptContext:
+    """What a context provider adds to the user prompt of the next segment."""
+
+    notes: Sequence[str] = ()  # stays in the training data
+    external_hints: Optional[ExternalHints] = None  # is removed from it
+    extended_lineage: bool = False  # adds the columns region and slice_effect
+
+
+def render_lineage_row(node: ExperimentNode, parent_exp_id: Optional[str], *, extended: bool = False) -> str:
     brief = " ".join(node.hypothesis.replace("|", "/").split())
     if len(brief) > _BRIEF_CHARS:
         brief = brief[: _BRIEF_CHARS - 3] + "..."
     l1 = "pass" if node.l1_passed else "fail" if node.failure_tag else "untested"
     gain = f"{node.delta_gain:+.4f}" if node.delta_gain is not None else "-"
-    return " | ".join(
-        [node.exp_id, parent_exp_id or "-", node.action_type, brief, l1, gain, node.failure_tag or "-"]
-    )
+    cells = [node.exp_id, parent_exp_id or "-", node.action_type, brief, l1, gain, node.failure_tag or "-"]
+    if extended:
+        cells.insert(6, node.slice_effect or "-")
+        cells.insert(3, node.target_region or "-")
+    return " | ".join(cells)
 
 
 def render_user_prompt(
@@ -59,6 +73,7 @@ def render_user_prompt(
     current_exp_id: str,
     budget: TrajectoryBudget,
     restore_note: Optional[str] = None,
+    context: PromptContext = PromptContext(),
 ) -> str:
     parts = []
     if baseline_diagnosis:
@@ -69,7 +84,11 @@ def render_user_prompt(
             names = ", ".join(name for name in sections if name != "summary")
             text += f"\nMore detail with get_diagnosis(exp_id='exp_0', section=...): {names}."
         parts.append(text)
-    parts.append("Lineage table:\n" + "\n".join([LINEAGE_HEADER, *lineage_rows]))
+    header = EXTENDED_LINEAGE_HEADER if context.extended_lineage else LINEAGE_HEADER
+    parts.append("Lineage table:\n" + "\n".join([header, *lineage_rows]))
+    parts.extend(context.notes)
+    if context.external_hints:
+        parts.append(wrap_block(context.external_hints.text))
     parts.append(
         f"Workspace is at {current_exp_id}. Trials remaining: {budget.remaining_trials}/{budget.max_trials}."
     )

@@ -18,13 +18,16 @@ This module has no HTTP or OpenAI SDK dependency. Two drivers share it:
 from __future__ import annotations
 
 import copy
+import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget
 
 from .messages import compact_json, drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
-from .prompts import NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, render_lineage_row, render_user_prompt
+from .prompts import NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, PromptContext, render_lineage_row, render_user_prompt
+
+logger = logging.getLogger(__name__)
 
 TRACE_SCHEMA_VERSION = "solarevo-trace/1"
 
@@ -50,6 +53,7 @@ class FoldedSegment:
     hypothesis: Optional[str] = None
     failure_tag: Optional[str] = None
     delta_gain: Optional[float] = None
+    external_hints_meta: Optional[Dict[str, Any]] = None  # which hints this segment's prompt contained
     # Sampled ids, one entry per assistant message. In-memory only: ids are tokenizer-specific.
     response_token_ids: List[Optional[List[int]]] = field(default_factory=list)
 
@@ -66,8 +70,12 @@ class FoldedSegment:
                 "fold_reason": self.fold_reason,
                 "failure_tag": self.failure_tag,
                 "delta_gain": self.delta_gain,
+                "external_hints_meta": self.external_hints_meta,
             }
         )
+
+
+ContextProvider = Callable[[ToolContext, Sequence[FoldedSegment]], PromptContext]
 
 
 class SolarEvoEnv:
@@ -79,6 +87,8 @@ class SolarEvoEnv:
         metadata: Episode fields copied into the trace (episode_id, station_id, split_group, ...).
         max_steps: Upper bound on assistant turns per episode.
         max_no_tool_turns: Consecutive turns without a tool call that end the episode.
+        context_provider: Called with the segments so far before each prompt; adds notes and hints to it. If
+            it fails, the error is logged and the prompt goes out without them.
     """
 
     def __init__(
@@ -89,12 +99,14 @@ class SolarEvoEnv:
         system_prompt: str = SYSTEM_PROMPT,
         max_steps: int = 60,
         max_no_tool_turns: int = 3,
+        context_provider: Optional[ContextProvider] = None,
     ) -> None:
         self._context = context
         self.metadata = dict(metadata or {})
         self.system_prompt = system_prompt
         self.max_steps = max_steps
         self.max_no_tool_turns = max_no_tool_turns
+        self._context_provider = context_provider
         self._ctx: Optional[ToolContext] = None
         self._done = True
 
@@ -190,11 +202,16 @@ class SolarEvoEnv:
                 "trace_schema_version": TRACE_SCHEMA_VERSION,
                 **self.metadata,
                 "tools_schema_version": tools_schema_version(self.tools),
-                "segments": [segment.to_dict() for segment in self._segments],
+                "segments": [{**segment.to_dict(), **self._labels(segment.exp_id)} for segment in self._segments],
                 "best_exp_id": self._best_exp_id(),
                 "termination_reason": self._termination_reason,
             }
         )
+
+    def _labels(self, exp_id: Optional[str]) -> Dict[str, Any]:
+        """Set on the node by the tools or by the context provider, which runs after the segment is folded."""
+        node = self.ctx.lineage[exp_id] if exp_id else None
+        return {"target_region": node.target_region, "slice_effect": node.slice_effect} if node else {}
 
     @property
     def ctx(self) -> ToolContext:
@@ -339,22 +356,34 @@ class SolarEvoEnv:
         self._l1_failures = 0
         self._last_l1_error = ""
         self._token_ids: List[Optional[List[int]]] = []
+        context = self._prompt_context()
+        self._hints_meta = context.external_hints.meta if context.external_hints else None
         user_prompt = render_user_prompt(
             baseline_diagnosis=ctx.diagnoses.get("exp_0"),
             lineage_rows=[
-                render_lineage_row(ctx.lineage[exp_id], parent)
+                render_lineage_row(ctx.lineage[exp_id], parent, extended=context.extended_lineage)
                 for exp_id, parent in self._lineage_parents.items()
                 if exp_id in self._visible_exp_ids
             ],
             current_exp_id=ctx.current_exp_id,
             budget=ctx.budget(),
             restore_note=self._restore_note,
+            context=context,
         )
         self._restore_note = None
         self._messages: List[Dict[str, Any]] = [
             {"role": "system", "content": self.system_prompt, "loss_mask": 0},
             {"role": "user", "content": user_prompt, "loss_mask": 0},
         ]
+
+    def _prompt_context(self) -> PromptContext:
+        if self._context_provider is None:
+            return PromptContext()
+        try:
+            return self._context_provider(self.ctx, tuple(self._segments))
+        except Exception:
+            logger.exception("The context provider failed; this prompt has no notes")
+            return PromptContext()
 
     def _fold(self, reason: str) -> FoldedSegment:
         ctx = self.ctx
@@ -375,6 +404,7 @@ class SolarEvoEnv:
             hypothesis=node.hypothesis if node else None,
             failure_tag=failure_tag,
             delta_gain=node.delta_gain if node else None,
+            external_hints_meta=self._hints_meta,
             response_token_ids=self._token_ids,
         )
         self._segments.append(segment)

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from .protocol import DIAGNOSIS_SECTIONS
+from .protocol import DIAGNOSIS_SECTIONS, Region
 
 OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
@@ -113,6 +113,11 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "replacement": {
                         "type": "string",
                         "description": "Replacement text block (or full file contents when mode='write_file').",
+                    },
+                    "target_region": {
+                        "type": "string",
+                        "enum": [region.value for region in Region],
+                        "description": "Optional: the part of the model this edit targets. Inferred from the edit if omitted.",
                     },
                 },
                 "required": ["file_path", "mode", "action_type", "hypothesis", "replacement"],

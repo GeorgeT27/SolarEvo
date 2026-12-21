@@ -1,6 +1,8 @@
-# Auto-Research 策略层、双轨探索与离线 PaSa 文献检索设计规范
+# Auto-Research 策略层、双轨探索与离线文献卡片设计规范
 
-本文档定义 `SolarEvo` 上层 **Auto-Research 策略体系**、**零重训数字化靶点定位**、**双轨切换机制**以及 **离线化 PaSa 文献矿机（供 `DeepSeek-V4.1-flash` 产出黄金轨迹，经 Experience Stripping 蒸馏微调 `Qwen 7B / 8B / 27B`）**。
+> **状态：已实现。** 与初稿不同之处（经讨论确认）：增益按边际值计算、死区由多种子实测、归因改用“可消除误差上限”、文献库改为人工准备的卡片（不做 Crawler 与引文图）、剥离时丢弃引用了外挂的样本。
+
+本文档定义 `SolarEvo` 上层 **Auto-Research 策略体系**、**零重训数字化靶点定位**、**双轨切换机制**以及 **离线文献卡片（供 `DeepSeek-V4.1-flash` 产出黄金轨迹，经 Experience Stripping 蒸馏微调 `Qwen 7B / 8B / 27B`）**。
 
 > 核心原则：**硬环境提供确定性数字化状态，软策略交给 Prompt/SGPO 与 GRPO 演化**。严禁将探索/巩固切换写死成僵硬的 Python `if-else` 动作状态机；同时保证 `solarevo/tools/` 既有 5 原子工具契约与 Phase 1 全部单测 100% 向后兼容。
 
@@ -14,43 +16,34 @@
 - **MLE-STAR**（NeurIPS 2025）：定位单一高杠杆代码块集中深挖，避免同时改多处导致归因混乱与改崩。
 - **ReEvo / ADAS**（NeurIPS 2024 / ICLR 2025）：维护历史架构档案，通过“高分 vs 低分”对比提炼极短反思指导下一轮修改。
 - **AutoML-Agent / LLMatic**（ICML 2025 / GECCO 2024）：检索增强规划 + 质量多样性思维，防止探索过早同质化。
-- **PaSa**（字节跳动 Seed，`arXiv:2501.10120`）：**Crawler（主动检索 + 引文扩展）+ Selector（精读筛选）** 文献挖掘机制，改造为**纯离线本地论文库**版本。
+- **PaSa**（字节跳动 Seed，`arXiv:2501.10120`）：只沿用其 **Selector** 思路。现场模型不能联网，论文由人事先准备成卡片，因此没有 Crawler。
 - **AgentEvolver**（`arXiv:2511.10395`）：**Experience Stripping（经验剥离）**——家内 `DeepSeek-V4.1-flash` 采集黄金轨迹时开启离线 PaSa 论文摘要与领域 Skill 外挂，导出给 `Qwen 7B / 8B / 27B` 做 SFT/DPO 时一键剥离外挂，强迫小模型将顶会验证有效的“物理病灶 → 架构改写”策略内化进权重，在南网断网单卡现场高速运行。
 
 ---
 
-## 2. 推荐模块化目录结构
+## 2. 模块结构
 
 ```text
-SolarEvo/
-├── solarevo/
-│   ├── autoresearch/                # [新增] Auto-Research 数字化靶点、ROI 账本、反思与策略模板
-│   │   ├── __init__.py
-│   │   ├── regions.py               # 标准化修改区域枚举与文件/假设自动归类
-│   │   ├── attribution.py           # 物理误差份额归因 (pv_diagnose → 数字化症状信号与推荐靶点)
-│   │   ├── roi_ledger.py            # Target ROI Ledger (边际收益账本、防榨干 saturated 判定、跷跷板冲突检测)
-│   │   ├── reflection.py            # ReEvo/ADAS 风格高分 vs 低分极简对比反思生成器
-│   │   └── policy_prompts.py        # 极薄核心策略 Prompt + 双轨切换准则 + 2-选-1 提案思维引导
-│   ├── diagnose/
-│   │   ├── pv_diagnose.py           # [已有] 两层渐进式光伏机理核
-│   │   └── sensitivity_probe.py     # [新增] 可选：零重训推理期特征/分支敏感度探针 (~5s 前向推理)
-│   ├── paper_rag/                   # [新增] 离线本地 PaSa 文献矿机（零外网依赖）
-│   │   ├── __init__.py
-│   │   ├── schema.py                # PaperRecord / MethodDigest / PaperHint 数据结构
-│   │   ├── corpus_builder.py        # 预下载论文 (PDF/Markdown/JSON + 引文关系) → 本地 SQLite/JSON 知识库
-│   │   ├── index.py                 # 轻量纯 Python BM25 全文检索 + 本地引文邻接图 Expand
-│   │   ├── offline_pasa.py          # 离线 Crawler (多跳检索+引文扩展) + Selector (精读筛选与 Method Digest 提炼)
-│   │   └── hints_bridge.py          # 将诊断症状映射为检索查询；支持开局触发 + 冲突/回滚动态触发
-│   ├── runtime/                     # [轻量扩展] 兼容透传数字化状态、external_hints 与 Experience Stripping
-│   │   ├── prompts.py               # 渲染增强 Lineage Table (含 region & slice_effect) + ROI Ledger + external_hints
-│   │   ├── env.py                   # 维护 ROI Ledger / 冲突检测 / 可选 paper_hints 动态触发 / trace 元数据记录
-│   │   └── sft_export.py            # 新增 strip_external_hints / strip_skill 开关实现 Experience Stripping
-│   └── tools/                       # [向后兼容微调] ExperimentNode 可选 target_region / slice_effect 字段
-└── tests/
-    ├── test_autoresearch.py         # [新增] 归因、ROI 账本饱和/冲突、对比反思、双轨提示渲染单测
-    ├── test_sensitivity_probe.py    # [新增] 推理期置零/打乱探针单测 (合成轻量 PyTorch 模型)
-    └── test_paper_rag.py            # [新增] 离线建库、BM25 + 引文图多跳、离线 PaSa Crawler/Selector、Experience Stripping 单测
+solarevo/
+├── autoresearch/
+│   ├── regions.py            # 病灶 Symptom、病灶→区域先验、未标注补丁的区域归类
+│   ├── attribution.py        # 诊断 summary → 按“可消除误差上限”排序的病灶
+│   ├── roi_ledger.py         # Trial 汇总、边际增益账本、structural_conflict、噪声阈值 Noise
+│   ├── noise.py              # 多种子基线 → 噪声
+│   ├── reflection.py         # 同一父版本下最好 vs 最差实验的一行对比
+│   ├── policy_prompts.py     # 双轨策略 system prompt（整体替换原 prompt，约 480 Token）
+│   └── research_context.py   # 汇总以上内容，作为 SolarEvoEnv 的 context_provider
+├── diagnose/
+│   ├── sensitivity_probe.py  # 可选：推理期输入敏感度探针
+│   └── _probe_worker.py      # 探针子进程
+├── paper_rag/
+│   ├── cards.py              # 卡片格式与读取（换格式只改这里）
+│   ├── selector.py           # 按病灶挑卡片
+│   └── hints.py              # 触发次数、去重、长度上限
+└── runtime/external_hints.py # 外挂提示块：标记、剥离、引用检测
 ```
+
+依赖方向：`env.py` 只认识一个可选回调 `context_provider(ctx, segments) -> PromptContext`，不依赖策略与文献模块；veRL 可照常使用。回调出错只丢失笔记，不中断 Episode。
 
 ---
 
@@ -65,28 +58,35 @@ SolarEvo/
 
 ---
 
-## 4. 零重训成本的数字化靶点定位与防榨干机制（0 Trial 预算消耗）
+## 4. 数字化靶点（不消耗 Trial）
 
-针对 $K=5$ 轮有限预算，用以下 **3 组秒级数字化信号** 替代昂贵的重训式外循环消融：
+### 4.1 误差归因（`attribution.py`）
+不使用 `ramp_to_clear_ratio > 2` 一类的固定阈值：多云总比晴天难，**理论最优预测的比值反而最高**（模拟中为 4.9，整体偏高 10% 的预测只有 1.9）。每个病灶改为计算“只修好它，白天 nRMSE 最多降多少”，低于 2% 不报：
 
-### 4.1 物理误差份额归因（`<1s`，`solarevo/autoresearch/attribution.py`）
-直接读取 `pv_diagnose.py` 的 Layer 1 `summary`（与可选 `compare`），输出确定性、结构化的**靶点优先级提示**（纯规则数字化信号，不强制动作）：
-- `training_dynamics.overfit_gap` 显著 → 指向 `regularization_capacity`（正则/容量/早停）；
-- `ramp_lag_steps >= 2` 或 `d2_to_ultra_ratio` 偏高 → 指向 `covariate_fusion`（未来 NWP 协变量交叉注意力/门控）；
-- `ramp_to_clear_ratio > 2.0` → 指向 `macro_topology`（异质工况分治，如晴/多云双专家 MoE 或双塔路由）；
-- `high_power_peak_bias_pct` 绝对值偏高或 `top_5pct_mse_share` 高 → 指向 `loss_head`（非对称削峰 Loss / Huber 重尾 Loss / 物理越界软约束）；
-- `acf_lag96` 高或残差周期残留明显 → 指向 `backbone_block` / `norm_embed`（日周期编码、非平稳归一化 RevIN/Dish-TS）。
+| 病灶 | 可消除的误差 | 先验区域 |
+| :--- | :--- | :--- |
+| `mean_bias` | 两种工况的偏差平方 | `loss_head` / `norm_embed` |
+| `steady_sky_level`、`ramp_amplitude` | `rescale_share_pct`：最优缩放能消掉的部分 | `covariate_fusion` / `norm_embed`；`loss_head` / `macro_topology` |
+| `ramp_late`（超前也算） | `shift_share_pct`：平移回去能消掉的部分，滞后 ≥ 2 步才报 | `covariate_fusion` |
+| `peak_bias` | 出力最高 10% 时段的偏差平方 | `loss_head` |
+| `day_two_decay` | 第 2 天比第 1 天多出的 MSE | `covariate_fusion` / `backbone_block` |
+| `daily_residual` | `acf_lag96` 的平方 | `backbone_block` / `norm_embed` |
+| `worse_than_hint` | 比输入的 TSFM 预测更差的部分 | `covariate_fusion` |
+| `overfitting` | 验证 loss 回升的比例（L2 代理关闭了训练中评估，目前不会出现） | `regularization_capacity` |
+| `unused_input` | 大小未知，来自探针 | `covariate_fusion` |
 
-### 4.2 零训练推理期敏感度探针（可选，`~5s`，`solarevo/diagnose/sensitivity_probe.py`）
-- **机制**：复用已训练 checkpoint，在验证集子集（如最多 $N$ 个窗口，可配）上分别对关键输入通道/特征组（如 `general_ghi_predict`、`general_temp_predict`、`tsfm_cov_predict`、`observe_power`）执行 **置零（zeroing）或批次内打乱（permutation）** 前向推理，计算 4 榜或归一化 NRMSE 掉点幅度 $\Delta_{\text{drop}}$。
-- **价值**：若置零 `general_ghi_predict` 后几乎不掉点（$\Delta_{\text{drop}} \approx 0$），直接量化证实“未来辐照度协变量未被模型有效利用”，将其推为最高性价比靶点；完全可选、默认超时/样本数受控，不阻塞无 checkpoint 的离线单测。
+`rescale_share_pct` 与 `shift_share_pct` 是 `pv_diagnose` summary 的新字段。上限互相重叠，不能相加。归因始终针对**当前工作区版本**。病灶→区域是文献先验，未经本项目数据验证。
 
-### 4.3 模块边际收益账本（`Target ROI Ledger`，`~60 Token` 随 `Lineage Table` 常驻）
-在 `solarevo/autoresearch/roi_ledger.py` 中按标准化修改区域（`norm_embed`、`backbone_block`、`covariate_fusion`、`loss_head`、`macro_topology`、`regularization_capacity`）自动汇总谱系：
-- 每区域记录：`attempts`、`best_gain`、`last_gain`、`status ∈ {unexplored, active, saturated, failed}`；
-- **已榨干判据（`saturated`）**：同一区域最近 1–2 次有效尝试的边际增益均落入显著性死区（`last_gain < significance_delta`），自动标为 `saturated`；
-- **跷跷板锁死检测（`structural_conflict`）**：当 `compare` 诊断显示核心切片此消彼长（例如 `cloudy_ramp` 改善超过阈值但 `clear_stable` 同步恶化，或触发 L2 单榜防退化护栏）时，显式产出 `structural_conflict=True` 与冲突切片摘要；
-- **修改区域标注**：`apply_patch` 可选接受 `target_region`（不破坏原有必填字段）；若模型未传，由 `regions.py` 根据 `file_path`、`action_type`、`hypothesis` 关键词做确定性兜底归类。
+### 4.2 敏感度探针（可选，`--enable-sensitivity-probe`）
+默认在**同一场站、同一起报时刻**的不同日期之间打乱某个输入，再看误差上升多少。置零或任意打乱主要测到昼夜规律：对一个只用昼夜信息的模型，两者分别报出 29.5 与 18.6 个百分点的假依赖，正确值是 0。模型从未读取的列单独标为 `not_read`。`unused` 只表示“在其他输入已给定时没有用到”，不等于最佳靶点；若没有任何输入显示被使用，说明短训练还没学到东西，不报 `unused_input`。探针在计算基线时运行（checkpoint 随工作区删除），结果随基线缓存。
+
+### 4.3 噪声与账本（`noise.py`、`roi_ledger.py`）
+- **死区**：基线用 `noise_seeds`（默认 3）个种子各训练一次，死区取 √2 × 种子标准差，下限 0.002。它同时用于最佳版本选择、饱和与冲突判定。`--significance-delta` 可直接指定并省去额外训练。
+- **边际增益**：`delta_gain` 相对 `exp_0`，会一直继承前面的收益；账本使用相对**最近一个有分数的祖先**的差值。
+- **计数单位是 Trial**：一轮内的多次补丁和 L1 修复只算一次；改了多个区域则各计一次。未测试就回滚的不计。
+- **`saturated`**：最近两次有效尝试都在死区内，或曾有显著收益而最近一次在死区内。**`failed`**：从未得分，或全部显著变差。
+- **`structural_conflict`**：相对父版本，晴/云切片一升一降且都超过噪声；或某榜显著提升而另一榜下降超过 1%。
+- **区域标注**：`apply_patch(target_region=...)` 可选；未传时看补丁所在的函数与类、改动行、假设和动作类型。M6 几乎全部代码在一个文件里，文件名没有区分度。
 
 ---
 
@@ -101,27 +101,45 @@ SolarEvo/
    - 前期分支跌点回滚后，切往正交的 `unexplored` 区域。
 4. **残局预算保护（Freeze Explore）**：当 `remaining_trials == 1` 时，禁止高风险宏观拓扑大改，仅对全局最高分节点做低风险局部巩固或直接 `rollback_or_finish(mode="finish")` 锁定最优解。
 
-### 5.2 增强 `Lineage Table` 与高分/低分极简反思
-- `Lineage Table` 保留紧凑单行格式，增加 `region` 与极短 `slice_effect`（如 `ramp:-1.4%, clear:+0.1%`）；
-- 当已存在成功与失败（或高分与低分）实验时，`reflection.py` 生成 $\le 2$ 行的确定性对比摘要（高分节点改动区域/收益 vs 失败节点原因/教训），配合 `Target ROI Ledger`（~60 Token）常驻每轮折叠后的 user prompt。
+### 5.2 上下文渲染
+- `Lineage Table` 增加 `region` 与 `slice_effect`（nRMSE 变化，单位为容量的百分点，负值为改善）；
+- 对比反思只比较**建立在同一版本上**的实验，否则差异不能归因于改动；
+- 最后一轮只陈述 “This is the last trial.”，如何应对写在 system prompt 中；
+- `--policy base` 恢复原 prompt 与原表格，用作对照。
 
 ---
 
-## 6. 离线 PaSa 文献矿机（`solarevo/paper_rag/`）与 Experience Stripping
+## 6. 离线文献卡片与 Experience Stripping
 
-### 6.1 离线建库与双组件流水线（适配断网环境）
-- **`corpus_builder.py`**：支持导入提前下载好的本地论文目录（Markdown / 纯文本 / JSON 元数据 / 可选 PDF 解析），切分 `title / abstract / method / experiments / references` 并写入本地 SQLite（或 JSONL+索引文件），同时构建**本地引文邻接图（citation graph）**。
-- **`index.py`**：纯 Python 实现轻量 **BM25 全文/分节检索** + 引文图一跳/多跳邻居扩展 `expand_citations(paper_ids)`（零外部向量库服务依赖，毫秒级响应，南网离线环境零障碍）。
-- **`offline_pasa.py`（离线 Crawler + Selector）**：
-  - **Crawler**：接收由当前物理病灶生成的检索意图（如 `"photovoltaic ramp lag future NWP covariate cross attention"`），在本地索引上执行多轮 `Search(query)` + `Expand(paper_id)` 收集候选论文集合（支持纯算法模式与 LLM-assisted 改写查询模式）；
-  - **Selector**：过滤掉与当前病灶无关的论文，对 Top-K（默认 `K=2`）高相关论文的方法核心提炼为极简 **`MethodDigest`**（每篇 `~150–250 Token`：论文名、核心机理、适用病灶、可借鉴模块/公式要点、建议切入区域），绝不把整篇 10 页论文塞进 Agent 上下文。
+### 6.1 卡片（`solarevo/paper_rag/`）
+论文由人事先准备，程序只读取和挑选，不联网、不建库、不调用 LLM。一个目录，每篇论文一个 `<id>.md`：
 
-### 6.2 触发时机与 Experience Stripping 闭环
-- **触发时机（`hints_bridge.py`，零 Trial 预算消耗）**：
-  1. **Episode 开局**：基于 `exp_0` 初始诊断症状触发一次，生成本 Episode 的候选 `paper_hints`；
-  2. **动态二次触发（可选）**：当某轮触发 `structural_conflict`、区域 `saturated`、或跌点 `rollback` 准备切入新正交方向时，按**最新残留病灶**再触发一次检索更新 `paper_hints`（受最大触发次数限制防开销膨胀）。
-- **注入与隔离**：
-  - `paper_hints`（以及 Phase 3 的 SGPO Skill 卡片）通过独立的 `external_hints` 通道注入到 `prompts.py` 的明确隔离区块（带结构化标记），并在 `trace.jsonl` 的 Episode/Segment 元数据中独立记录 `external_hints_meta`（用于溯源与 SGPO 分析），**绝不修改 5 个原子工具集**。
-- **Experience Stripping（`sft_export.py`）**：
-  - `solarevo/runtime/sft_export.py` 新增 `--strip-external-hints`（默认开启，可配置关闭）选项：导出给 `Qwen 7B / 8B / 27B` 做 SFT/DPO 时，自动从每段 `user` prompt 中剥离 `external_hints`（含离线 PaSa 论文摘要与外挂长 Skill），保留干净的 `诊断 + Lineage Table + Target ROI Ledger` 与 `DeepSeek-V4.1-flash` 内化后的高质量 `<thought>` + 代码补丁！
-  - 这样南网单卡现场部署 `Qwen 7B/8B` 时可零外挂、零检索延迟高速运行；若未来部署 27B 且算力宽裕，亦可通过 CLI 参数 `--paper-kb <path>` 随时开启离线 PaSa 增强。
+```markdown
+---
+title: "TimeXer: Empowering Transformers for Time Series Forecasting with Exogenous Variables"
+arxiv: "2402.19072"                  # 可选
+symptoms: [ramp_late, unused_input]  # 可选，取 4.1 表中的名字，另有 regime_conflict
+regions: [covariate_fusion]          # 可选
+---
+## Mechanism
+为什么有效（1–3 句）
+## How
+具体怎么改：模块、公式、初始化
+## Caveats
+什么情况下无效
+```
+
+- 建议每张 150–250 Token；超过 250 会在行尾截断。
+- 有 `symptoms` 的卡片只按标签匹配；没有标签的按关键词（中英文）匹配，至少命中两个词。没有合适的卡片就不显示。
+- `solarevo check-paper-kb <dir>` 检查格式，并列出还没有卡片覆盖的病灶。
+
+**格式仍可调整**：只有 `cards.py::load_cards` 依赖文件格式。
+
+### 6.2 触发
+开局一次；之后在 `structural_conflict`、区域 `saturated`、失败或显著跌分时，按当前版本剩余的病灶再选。每个 Episode 最多 3 次，每次最多 2 张，不重复。上下文每轮重置，所以卡片会保留在 prompt 中直到被替换。
+
+### 6.3 注入与剥离
+- 卡片（以及以后的 Skill）放在 prompt 的 `<external_hints>` 块中，每段轨迹记录 `external_hints_meta`。
+- `solarevo export-sft` 默认剥离该块，结果与从未注入时的 prompt 逐字相同；标记损坏则报错，不会悄悄漏掉。
+- **引用检测**：推理、假设或代码里若提到论文标题、arXiv 编号或“论文 / the hints”等，该样本默认不导出并计数。否则学生模型会学到引用看不见的来源。假设会经谱系表进入后续 prompt，因此后续片段也会检查。`--hint-leaks keep` 保留并标记。单独出现方法名不算引用。
+- 其余样本的 `reasoning`、工具调用和 `loss_mask` 原样保留。

@@ -30,6 +30,8 @@ SolarEvo/
 │   │   ├── runner.py            # OpenAIRunner：用客户端驱动 SolarEvoEnv
 │   │   ├── trace_logger.py      # 分段 trace.jsonl 落盘
 │   │   └── sft_export.py        # trace.jsonl → Qwen apply_chat_template 样本
+│   ├── autoresearch/            # [已完成] 误差归因、区域账本、双轨策略（见 03 文档）
+│   ├── paper_rag/               # [已完成] 离线文献卡片（见 03 文档）
 │   ├── episode.py               # [已完成] EpisodeConfig + run_episode / run_batch 编排（外部依赖经 Components 注入）
 │   ├── check_env.py             # [已完成] 新机器自检
 │   └── cli.py                   # [已完成] 统一终端入口 (solarevo run / batch / check-env / export-sft)
@@ -228,7 +230,7 @@ SolarEvo/
 ### 3.7 `solarevo/cli.py`（统一终端入口与 `pyproject.toml`）
 极薄的装配与调度入口，零业务逻辑侵入，同时支持 `python -m solarevo.cli ...` 与 `pip install -e .` 后直接调用 `solarevo ...`（在根目录补极简 `pyproject.toml` 注册 `solarevo = "solarevo.cli:main"`）。
 
-提供 **4 个子命令**：
+提供 **5 个子命令**（第 5 个 `check-paper-kb` 与新增参数见 03 文档）：
 1. **`solarevo run`（单 Episode 端到端运行）**：
    - 支持 `--config <episode.yaml>` + 常用 CLI 参数覆盖（`--target-repo`、`--base-model`、`--train-dir`、`--valid-dir`、`--station-id`、`--split-group`、`--model`、`--base-url`、`--api-key-env`、`--reasoning-field`、`--max-trials`、`--epochs`/`--max-steps`、`--runs-root`、`--trace-out`、`--cache-dir`、`--keep-mutable`、`--cuda-visible-devices`）。
    - 完整生命周期装配：`WorkspaceManager` 建隔离工作区 → 查 `BaselineCache`（未命中则自动预热 `exp_0` L2 + `pv_diagnose` 并写缓存）→ 注入 `l1_contract`、`l2_proxy_runner`（挂 `on_l2_complete` 自动诊断回调）与 `ToolContext` → 启动 `SolarEvoEnv` + `OpenAIChatClient` + `OpenAIRunner` + `TraceLogger` → 打印紧凑 Episode 摘要并确保异常时也能记录轨迹与安全清理工作区。
