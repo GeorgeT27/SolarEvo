@@ -30,7 +30,7 @@
 
 | 阶段 | 核心任务 | 当前状态 |
 | :--- | :--- | :--- |
-| **Phase 1：极简沙盒与单 Agent 内核** | 受控 5 原子工具 + M6 L1/L2 校验器 + `ts-diagnose` 机理核 + 单 Agent State Folding 主循环 + `trace.jsonl` 落盘 + CLI | **进行中**：5 个受控原子工具（`solarevo/tools/`）与运行时（`solarevo/runtime/`：环境状态机、OpenAI 驱动、`trace.jsonl`、SFT 导出）与校验器（`solarevo/verifiers/`：工作区隔离、基线缓存、L1、L2）已完成；机理核与 CLI 待实现 |
+| **Phase 1：极简沙盒与单 Agent 内核** | 受控 5 原子工具 + M6 L1/L2 校验器 + `ts-diagnose` 机理核 + 单 Agent State Folding 主循环 + `trace.jsonl` 落盘 + CLI | **进行中**：5 个受控原子工具（`solarevo/tools/`）与运行时（`solarevo/runtime/`：环境状态机、OpenAI 驱动、`trace.jsonl`、SFT 导出）与校验器（`solarevo/verifiers/`：工作区隔离、基线缓存、L1、L2）与机理诊断核（`solarevo/diagnose/`）已完成；CLI 待实现 |
 | **Phase 2：轨迹沉淀与物理 OOD 基准** | 依托 `eval_unified.py` 切分 Held-in (60%) / Dev (20%) / 冻结 OOD (20%) 场站 + 6 类步骤级失败自动归因 | 设计已定稿（见 `02_PHASE2_TO_4_ROADMAP.md`） |
 | **Phase 3：外层 SGPO 自进化** | 冻结 `DeepSeek V4.1`，复用 `pulsar/harness_optimization` 迭代 Skill 与光伏“机理→MoE”经验库 + Experience Stripping | 设计已定稿 |
 | **Phase 4：小模型 SFT/DPO + GRPO** | `Qwen3-8B` 混比冷启动 LoRA SFT/DPO + `veRL` 异步沙盒 Fold/ReSum-GRPO + OOD 终评验收 | 设计已定稿 |

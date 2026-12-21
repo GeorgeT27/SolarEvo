@@ -1,7 +1,7 @@
 """Implementation of SolarEvo's 5 controlled atomic tools and dispatcher.
 
 Tools:
-1. get_diagnosis(exp_id)
+1. get_diagnosis(exp_id, section="summary")
 2. read_code(path, start_line, end_line)
 3. apply_patch(file_path, mode, action_type, hypothesis, replacement, target_block=None)
 4. verify_and_run(mode, exp_id=None)
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .context import ExperimentNode, ToolContext
-from .protocol import ActionType, FailureTag, ToolResponse, truncate_traceback
+from .protocol import DIAGNOSIS_SECTIONS, ActionType, FailureTag, ToolResponse, diagnosis_sections, truncate_traceback
 from .schemas import OPENAI_TOOL_SCHEMAS
 
 MAX_READ_LINES = 120
@@ -41,8 +41,8 @@ def _fail(
     )
 
 
-def get_diagnosis(ctx: ToolContext, *, exp_id: str) -> ToolResponse:
-    """Tool 1: Read compact structured ts-diagnose mechanism JSON for an experiment."""
+def get_diagnosis(ctx: ToolContext, *, exp_id: str, section: str = "summary") -> ToolResponse:
+    """Tool 1: Read one section of the compact mechanism diagnosis of an experiment."""
     if not isinstance(exp_id, str) or not exp_id.strip():
         return _fail(ctx, "INVALID_ARG", "exp_id must be a non-empty string.")
     exp_id = exp_id.strip()
@@ -52,11 +52,24 @@ def get_diagnosis(ctx: ToolContext, *, exp_id: str) -> ToolResponse:
             "DIAGNOSIS_NOT_FOUND",
             f"No diagnosis report found for '{exp_id}'. Available: {sorted(ctx.diagnoses.keys())}",
         )
-    return ToolResponse(
-        ok=True,
-        result={"exp_id": exp_id, "diagnosis": ctx.diagnoses[exp_id]},
-        trajectory_budget=ctx.budget(),
-    )
+    diagnosis = ctx.diagnoses[exp_id]
+    sections = diagnosis_sections(diagnosis)
+    available = list(sections)
+    if not isinstance(section, str) or section not in sections:
+        known = isinstance(section, str) and section in DIAGNOSIS_SECTIONS
+        problem = f"Section '{section}' was not generated for '{exp_id}'" if known else f"Unknown section {section!r}"
+        return _fail(
+            ctx,
+            "SECTION_NOT_AVAILABLE" if known else "INVALID_SECTION",
+            f"{problem}. Available: {available}",
+            extra={"available_sections": available},
+        )
+    result: Dict[str, Any] = {"exp_id": exp_id, "diagnosis": sections[section]}
+    if sections is diagnosis:  # a two-layer diagnosis; a flat one keeps its original response
+        result = {"exp_id": exp_id, "section": section, "diagnosis": sections[section]}
+        if section == "summary":
+            result["other_sections"] = [name for name in available if name != "summary"]
+    return ToolResponse(ok=True, result=result, trajectory_budget=ctx.budget())
 
 
 def read_code(ctx: ToolContext, *, path: str, start_line: int, end_line: int) -> ToolResponse:

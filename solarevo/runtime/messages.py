@@ -35,6 +35,11 @@ def drop_nulls(value: Any) -> Any:
     return value
 
 
+def compact_json(value: Any) -> str:
+    """JSON for the model's context: without spaces, number-heavy content takes about 15 % fewer tokens."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
 def tools_schema_version(schemas: List[Dict[str, Any]]) -> str:
     """Content hash identifying the exact tool schemas a trajectory was collected with."""
     canonical = json.dumps(schemas, sort_keys=True, ensure_ascii=False)

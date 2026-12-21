@@ -19,9 +19,10 @@ from runtime_fixtures import act, call, finish, verify
 from solarevo.runtime import SolarEvoEnv
 from solarevo.runtime.sft_export import episode_to_sft_samples
 from solarevo.tools import ToolContext
+from solarevo.tools.protocol import DIAGNOSIS_SECTIONS
 from solarevo.verifiers.l1_contract import make_l1_verifier
 from solarevo.verifiers.l2_proxy_runner import L2ProxyConfig, make_l2_verifier, run_l2_proxy
-from solarevo.verifiers.workspace import BaselineCache, WorkspaceManager
+from solarevo.verifiers.workspace import BaselineCache, BaselineEntry, WorkspaceManager
 
 MODEL = "forecast_backbones/exp_m6/transformer_models.py"
 YAML = "forecast_backbones/exp_m6/config/configs.yaml"
@@ -42,21 +43,24 @@ class TestFullEpisode(unittest.TestCase):
         train = l2.TestRealPipelineSmoke._write_split(self, "train", "2026-05-01", 1)
         valid = l2.TestRealPipelineSmoke._write_split(self, "valid", "2026-06-01", 4)
         config = L2ProxyConfig(train_dir=train, valid_dir=valid, max_steps=2, device="cpu",
-                               overrides={"train": {"batch_size": 8}})
+                               overrides={"train": {"batch_size": 8, "logging_steps": 1}})
         manager = WorkspaceManager(l2.TARGET_REPO, self.root / "episodes")
         cache = BaselineCache(self.root / "cache")
         baseline_runs = []
 
-        def baseline(ws: Path) -> dict:
+        from solarevo.diagnose import pv_diagnose  # needs numpy, so not at module level
+
+        def baseline(ws: Path) -> BaselineEntry:
             key = cache.fingerprint(station_id="A", split="smoke", data_files={"train": [train], "valid": [valid]},
                                     proxy_config=config.score_settings(), model_dir=ws / "forecast_backbones/exp_m6",
-                                    extra_code_dirs=[ws / "pipelines"])
+                                    extra_code_dirs=[ws / "pipelines", Path(pv_diagnose.__file__).parent])
 
             def compute():
                 baseline_runs.append(ws)
-                return run_l2_proxy(ws, config, "exp_0").raise_for_failure().metrics, {"station": "A"}
+                run = run_l2_proxy(ws, config, "exp_0").raise_for_failure()
+                return run.metrics, pv_diagnose.build_diagnosis(run.pred_parquet_path, metrics=run.metrics, covariates=valid)
 
-            return cache.get_or_compute(key, compute).metrics
+            return cache.get_or_compute(key, compute)
 
         def shrink(ws: Path) -> None:
             text = (ws / YAML).read_text(encoding="utf-8")
@@ -65,11 +69,14 @@ class TestFullEpisode(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"OMP_NUM_THREADS": "1"}), manager.session("ep_1") as ws:
             shrink(ws)
-            ctx = ToolContext(ws, max_l1_retries=1, max_trials=3, diagnoses={"exp_0": {"station": "A"}},
-                              l1_verifier=make_l1_verifier(),
-                              l2_verifier=make_l2_verifier(config, baseline(ws), pre_run_check=manager.verify_frozen))
+            entry = baseline(ws)
+            ctx = ToolContext(ws, max_l1_retries=1, max_trials=3, diagnoses={"exp_0": entry.diagnosis}, l1_verifier=make_l1_verifier())
+            ctx.l2_verifier = make_l2_verifier(config, entry.metrics, pre_run_check=manager.verify_frozen,
+                                               on_l2_complete=pv_diagnose.make_l2_diagnosis_callback(ctx, covariates=valid))
             env = SolarEvoEnv(ctx, metadata={"episode_id": "ep_1"})
-            env.reset()
+            first_prompt = env.reset()[1]["content"]
+            self.assertIn("ramp_to_clear_ratio" if "cloudy_ramp" in first_prompt else "clear_sky", first_prompt)
+            self.assertNotIn("true_mean_pct", first_prompt)  # layer 2 stays out of the prompt
 
             obs, _, _, _ = env.step(act(call("read_code", path="interfaces/modeloutput.py", start_line=1, end_line=5)))
             self.assertTrue(json.loads(obs[0]["content"])["ok"])
@@ -91,6 +98,18 @@ class TestFullEpisode(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             self.assertEqual((folded.exp_id, folded.fold_reason, done), ("exp_1", "l2_result", False))
             self.assertEqual(set(result["result"]["metrics"]), set(l2.METRICS))
+
+            # The L2 callback diagnosed exp_1 from the real prediction table and trainer state.
+            for section in DIAGNOSIS_SECTIONS:
+                obs, _, _, _ = env.step(act(call("get_diagnosis", exp_id="exp_1", section=section)))
+                answer = json.loads(obs[0]["content"])
+                self.assertTrue(answer["ok"], answer)
+                print(section, obs[0]["content"])
+            summary = ctx.diagnoses["exp_1"]["summary"]
+            self.assertEqual(summary["meta"]["n_windows"], 4 * 96)
+            self.assertIn("training_dynamics", summary)
+            self.assertIn("prompt_baseline", summary)
+            self.assertEqual(ctx.diagnoses["exp_1"]["compare"]["columns"], ["exp_1", "minus_exp_0"])
 
             _, _, done, _ = env.step(act(finish("exp_1")))
             self.assertTrue(done)

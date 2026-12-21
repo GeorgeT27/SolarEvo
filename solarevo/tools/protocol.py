@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 
 class ActionType(str, Enum):
@@ -29,6 +29,20 @@ class FailureTag(str, Enum):
     HYPOTHESIS_MISMATCH = "HYPOTHESIS_MISMATCH"
     NO_SIGNIFICANT_GAIN = "NO_SIGNIFICANT_GAIN"
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
+
+
+# Sections of a two-layer diagnosis (solarevo/diagnose/pv_diagnose.py). The first one is the default.
+DIAGNOSIS_SECTIONS = ("summary", "hourly", "stations", "worst_cases", "compare")
+
+
+def diagnosis_sections(diagnosis: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The sections a stored diagnosis offers, by name.
+
+    A dictionary that is not a two-layer diagnosis (hand-written or from an older run) is its own summary.
+    """
+    if isinstance(diagnosis.get("summary"), dict) and set(diagnosis) <= set(DIAGNOSIS_SECTIONS):
+        return diagnosis
+    return {"summary": diagnosis}
 
 
 @dataclass

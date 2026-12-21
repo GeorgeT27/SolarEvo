@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any, Dict, List, Optional
 
 from solarevo.tools import ExperimentNode, TrajectoryBudget
+from solarevo.tools.protocol import diagnosis_sections
+
+from .messages import compact_json
 
 # Deliberately says nothing about <think> tags: reasoning markup is model-specific and
 # is added by the serving stack or by the SFT exporter.
@@ -60,7 +62,13 @@ def render_user_prompt(
 ) -> str:
     parts = []
     if baseline_diagnosis:
-        parts.append("Baseline diagnosis (exp_0):\n" + json.dumps(baseline_diagnosis, ensure_ascii=False))
+        # Only the summary: the drill-down sections are several times larger and are read on demand.
+        sections = diagnosis_sections(baseline_diagnosis)
+        text = "Baseline diagnosis (exp_0):\n" + compact_json(sections["summary"])
+        if len(sections) > 1:
+            names = ", ".join(name for name in sections if name != "summary")
+            text += f"\nMore detail with get_diagnosis(exp_id='exp_0', section=...): {names}."
+        parts.append(text)
     parts.append("Lineage table:\n" + "\n".join([LINEAGE_HEADER, *lineage_rows]))
     parts.append(
         f"Workspace is at {current_exp_id}. Trials remaining: {budget.remaining_trials}/{budget.max_trials}."

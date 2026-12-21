@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from .protocol import DIAGNOSIS_SECTIONS
+
 OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
@@ -15,7 +17,9 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "description": (
                 "Read the compact structured physical/statistical diagnosis JSON produced by "
                 "ts-diagnose for a given experiment (e.g., exp_0 baseline or a completed exp_k). "
-                "Covers periodicity, non-stationarity, clear-sky vs cloudy-ramp error slices, and 4-board scores."
+                "The default section 'summary' covers 4-board scores, clear-sky vs cloudy-ramp errors, time of day, "
+                "horizon decay, error tail and residual dynamics. Errors are % of capacity; positive bias means "
+                "over-forecast; positive ramp_lag_steps means the forecast is late. Drill down with 'section'."
             ),
             "parameters": {
                 "type": "object",
@@ -24,7 +28,16 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "exp_id": {
                         "type": "string",
                         "description": "Experiment identifier, e.g. 'exp_0' or 'exp_1'.",
-                    }
+                    },
+                    "section": {
+                        "type": "string",
+                        "enum": list(DIAGNOSIS_SECTIONS),
+                        "description": (
+                            "Optional, default 'summary'. 'hourly': error by hour of day; 'stations': worst and best "
+                            "stations; 'worst_cases': truth vs forecast around the worst ramps; 'compare': changes "
+                            "against the parent experiment and exp_0."
+                        ),
+                    },
                 },
                 "required": ["exp_id"],
             },

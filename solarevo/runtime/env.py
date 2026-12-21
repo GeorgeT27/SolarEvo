@@ -18,13 +18,12 @@ This module has no HTTP or OpenAI SDK dependency. Two drivers share it:
 from __future__ import annotations
 
 import copy
-import json
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget
 
-from .messages import drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
+from .messages import compact_json, drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
 from .prompts import NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, render_lineage_row, render_user_prompt
 
 TRACE_SCHEMA_VERSION = "solarevo-trace/1"
@@ -229,7 +228,7 @@ class SolarEvoEnv:
                 {
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
-                    "content": json.dumps(drop_nulls(response.to_dict()), ensure_ascii=False),
+                    "content": compact_json(drop_nulls(response.to_dict())),
                     "loss_mask": 0,
                 }
             )

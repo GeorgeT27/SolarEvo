@@ -19,7 +19,8 @@ SolarEvo/
 │   │   ├── workspace.py         # 并发工作区隔离 (WorkspaceManager 冻结代码独立拷贝) + exp_0 基线缓存 (BaselineCache)
 │   │   ├── l1_contract.py       # 1-2s CPU 子进程：通用模型契约校验 (可插拔 ContractSpec / forward/backward/inference/NaN/预算)
 │   │   └── l2_proxy_runner.py   # 分钟级子进程：调用冻结 execute_training 短 Epoch 代理 + 4 榜打分与增益计算
-│   ├── diagnose/                # [待实现] 纯 Python 两层渐进式光伏机理计算核
+│   ├── diagnose/                # [已完成] 纯 Python 两层渐进式光伏机理计算核
+│   │   ├── _windows.py          # 读取预测表 / 可选气象表，对齐、按容量归一化、抽样
 │   │   └── pv_diagnose.py       # predictions.parquet + 可选训练动态 → Layer 1 总览 (~500–650 Token) + Layer 2 按需下钻
 │   ├── runtime/                 # [已完成] 环境状态机 + OpenAI 驱动 + 轨迹记录与导出
 │   │   ├── env.py               # SolarEvoEnv：纯 Python 状态机（工具、折叠、预算、终止、loss_mask）
@@ -36,6 +37,7 @@ SolarEvo/
     ├── test_runtime_messages.py # [已完成] 归一化
     ├── test_runtime_env.py      # [已完成] 纯 Python 状态机
     ├── test_runtime_runner_and_export.py  # [已完成] OpenAI 驱动、落盘与 SFT 导出
+    ├── test_pv_diagnose.py      # [已完成] 诊断核、section 下钻、首轮 prompt、L2 回调
     ├── test_verifiers_*.py      # [已完成] 工作区 / 基线缓存、L1、L2
     └── test_verifiers_integration.py      # [已完成] 真实 M6 端到端（SOLAREVO_SMOKE=1 启用）
 ```
@@ -149,6 +151,18 @@ SolarEvo/
 - **工具层向后兼容与 L2 闭环**：
   - `solarevo/tools/schemas.py` 与 `atomic_tools.py` 中的 `get_diagnosis` 新增可选参数 `section`（默认 `"summary"`）；若 `ctx.diagnoses[exp_id]` 为旧版扁平字典，调用 `section="summary"` 必须无缝兼容返回原字典，确保现有 `tests/test_atomic_tools.py`、`tests/test_runtime_*.py` 100% 继续通过。
   - 提供可插拔回调构建器（如 `make_l2_diagnosis_callback(ctx, ...)`），可直接挂入 `l2_proxy_runner.py` 的 `on_l2_complete` 回调，实现 L2 评估完成后自动计算并回填 `ctx.diagnoses[exp_id]` 的闭环。
+
+- **实现约定**：
+  - **时间口径**：`timestamp_win` 是起报时刻，数组第 `i` 个元素对应 `起报时刻 + (i+1) × 15 分钟`；epoch 或带时区的时间统一转为 `Asia/Shanghai`。容量取每站中位数，与冻结评分器一致。
+  - **单位与符号**：误差 = 预测 − 真值，单位为容量百分比；偏差为正表示高估，`ramp_lag_steps` 为正表示预测滞后。相关性太低、无法识别滞后时省略该键。
+  - **只统计白天**：工况、步长衰减、误差分位数只用目标时刻在 06:00–20:00 的点，避免夜间零值稀释误差；夜间误差见 `diurnal_profile` 与 `hourly`。`ratio` 是该工况占白天点数的比例。
+  - **工况切分**：相邻步变化 ≥ 容量的 8%（每 15 分钟，随步长缩放）记为突变，前后各扩 2 步。辐照度缺测超过 10% 或过于平滑（突变点不足 1%）时自动退回真值爬坡率。
+  - **抽样**：超过 `max_windows=4000` 个窗口时按固定种子抽样并在 `meta.sampled_windows` 注明；同一份数据总是抽到相同窗口，实验间可直接对比。
+  - **紧凑格式**：`diurnal_profile` 每行为 `[nrmse_pct, bias_pct]`；`compare` 是一张表，每行为 `[当前值, 与父实验之差, 与 exp_0 之差]`，某一方缺失时填 `"n/a"`。
+  - **父实验**：直接父节点常是没跑过 L2 的中间补丁，回调会沿谱系找最近的有诊断的祖先。
+  - **接入**：先建 `ToolContext`，再设 `ctx.l2_verifier = make_l2_verifier(..., on_l2_complete=make_l2_diagnosis_callback(ctx))`。`exp_0` 的诊断由 `build_diagnosis` 生成后存入 `BaselineCache`，指纹的 `extra_code_dirs` 应包含 `solarevo/diagnose`，否则改了诊断代码仍会命中旧缓存。
+  - **训练动态**：回调自动读取 `run_dir` 下最后一个 checkpoint 的 `trainer_state.json`。冻结流水线默认每 50 步记一次 loss，且 L2 代理关闭了 eval，因此默认只有 `train_loss_final`，训练不足 50 步时整块省略；可用 `L2ProxyConfig.overrides={"train": {"logging_steps": ...}}` 调密。
+  - **依赖**：诊断核需要 numpy / pandas（读 parquet 需 pyarrow）；工具层与运行时不导入它，无这些依赖也能运行。
 
 ### 3.5 `solarevo/runtime/`（[已完成] 单 Agent + Trial 级 State Folding）
 - **核心机制**（借鉴 FoldGRPO `arXiv:2510.11967`、ReSum-GRPO `arXiv:2509.13313`、AIDE `arXiv:2502.13138`）：
