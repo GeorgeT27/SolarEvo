@@ -30,7 +30,7 @@
 
 | 阶段 | 核心任务 | 当前状态 |
 | :--- | :--- | :--- |
-| **Phase 1：极简沙盒与单 Agent 内核** | 受控 5 原子工具 + M6 L1/L2 校验器 + `ts-diagnose` 机理核 + 单 Agent State Folding 主循环 + `trace.jsonl` 落盘 + CLI | **进行中**：5 个受控原子工具（`solarevo/tools/`）与单元测试已完成并入库 |
+| **Phase 1：极简沙盒与单 Agent 内核** | 受控 5 原子工具 + M6 L1/L2 校验器 + `ts-diagnose` 机理核 + 单 Agent State Folding 主循环 + `trace.jsonl` 落盘 + CLI | **进行中**：5 个受控原子工具（`solarevo/tools/`）与运行时（`solarevo/runtime/`：环境状态机、OpenAI 驱动、`trace.jsonl`、SFT 导出）与校验器（`solarevo/verifiers/`：工作区隔离、基线缓存、L1、L2）已完成；机理核与 CLI 待实现 |
 | **Phase 2：轨迹沉淀与物理 OOD 基准** | 依托 `eval_unified.py` 切分 Held-in (60%) / Dev (20%) / 冻结 OOD (20%) 场站 + 6 类步骤级失败自动归因 | 设计已定稿（见 `02_PHASE2_TO_4_ROADMAP.md`） |
 | **Phase 3：外层 SGPO 自进化** | 冻结 `DeepSeek V4.1`，复用 `pulsar/harness_optimization` 迭代 Skill 与光伏“机理→MoE”经验库 + Experience Stripping | 设计已定稿 |
 | **Phase 4：小模型 SFT/DPO + GRPO** | `Qwen3-8B` 混比冷启动 LoRA SFT/DPO + `veRL` 异步沙盒 Fold/ReSum-GRPO + OOD 终评验收 | 设计已定稿 |
@@ -41,5 +41,5 @@
 
 1. **纯 Python、零重型 Agent 框架**：只使用标准 OpenAI Chat Completions `tools` 协议（`assistant.tool_calls` + `role=tool`），便于 Phase 1–3 接 DeepSeek API、Phase 4 无缝切本地 vLLM (`Qwen3-8B`)。
 2. **严防 Reward Hacking**：任何代码不得绕过 `ToolContext.resolve_safe_path`，绝不暴露裸 `bash` 工具给模型。
-3. **为 GRPO 原生设计数据结构**：每条轨迹必须保留显式 `<thought>` 推理链、Trial 级折叠分段边界、以及精确的 token/message 级 `loss_mask`（`assistant=1`, `tool/system/user=0`）。
+3. **为 GRPO 原生设计数据结构**：每条轨迹必须在 `assistant.reasoning` 结构化字段中保留推理链（模型无关，不含 `<think>` 等标签或模型原生特殊标记）、Trial 级折叠分段边界、以及精确的 token/message 级 `loss_mask`（`assistant=1`, `tool/system/user=0`）。
 4. **零冗余 `null` 键**：工具调用参数与返回 JSON 严禁填充无意义 `null` 字段。

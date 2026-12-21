@@ -15,20 +15,28 @@ SolarEvo/
 │   │   ├── context.py           # ToolContext (路径白名单、谱系 ExperimentNode、快照回滚)
 │   │   ├── schemas.py           # 5 工具 OpenAI function-calling JSON Schema
 │   │   └── atomic_tools.py      # 5 原子工具实现 + ToolRegistry 分发器
-│   ├── verifiers/               # [待实现] 通用 L1 / L2 校验器与并发隔离基础设施
-│   │   ├── workspace.py         # 并发工作区隔离 (WorkspaceManager 只读 symlink) + exp_0 基线缓存 (BaselineCache)
+│   ├── verifiers/               # [已完成] 通用 L1 / L2 校验器与并发隔离基础设施
+│   │   ├── workspace.py         # 并发工作区隔离 (WorkspaceManager 冻结代码独立拷贝) + exp_0 基线缓存 (BaselineCache)
 │   │   ├── l1_contract.py       # 1-2s CPU 子进程：通用模型契约校验 (可插拔 ContractSpec / forward/backward/inference/NaN/预算)
 │   │   └── l2_proxy_runner.py   # 分钟级子进程：调用冻结 execute_training 短 Epoch 代理 + 4 榜打分与增益计算
 │   ├── diagnose/                # [待实现] 从 ts-diagnose 抽离的纯 Python 机理计算核
 │   │   └── pv_diagnose.py       # 逐站预测 vs 真值 → 紧凑机理 JSON (<500 Token)
-│   ├── runtime/                 # [待实现] 环境状态机与 OpenAI 客户端解耦 + State Folding + 轨迹记录
+│   ├── runtime/                 # [已完成] 环境状态机 + OpenAI 驱动 + 轨迹记录与导出
+│   │   ├── env.py               # SolarEvoEnv：纯 Python 状态机（工具、折叠、预算、终止、loss_mask）
+│   │   ├── messages.py          # 思考链 / tool_calls 归一化（DeepSeek、vLLM、Qwen）
 │   │   ├── prompts.py           # ~400 Token 极薄 System Prompt + Lineage Table 渲染
-│   │   ├── runner.py            # 纯 Python 环境状态机 (供 veRL 复用) + 薄 OpenAI /v1/chat/completions 驱动
-│   │   ├── trace_logger.py      # 模型无关结构化 trace.jsonl（reasoning/content/tool_calls/loss_mask）
-│   │   └── sft_export.py        # 导出至 Qwen (7B/8B/27B) 原生 apply_chat_template 的轻量适配器
+│   │   ├── llm_client.py        # 薄 /v1/chat/completions 客户端
+│   │   ├── runner.py            # OpenAIRunner：用客户端驱动 SolarEvoEnv
+│   │   ├── trace_logger.py      # 分段 trace.jsonl 落盘
+│   │   └── sft_export.py        # trace.jsonl → Qwen apply_chat_template 样本
 │   └── cli.py                   # [待实现] 终端入口 (solarevo run / chat，支持 --target-repo)
 └── tests/
-    └── test_atomic_tools.py     # [已完成] 6/6 通过
+    ├── test_atomic_tools.py     # [已完成] 5 原子工具
+    ├── test_runtime_messages.py # [已完成] 归一化
+    ├── test_runtime_env.py      # [已完成] 纯 Python 状态机
+    ├── test_runtime_runner_and_export.py  # [已完成] OpenAI 驱动、落盘与 SFT 导出
+    ├── test_verifiers_*.py      # [已完成] 工作区 / 基线缓存、L1、L2
+    └── test_verifiers_integration.py      # [已完成] 真实 M6 端到端（SOLAREVO_SMOKE=1 启用）
 ```
 
 ---
@@ -72,6 +80,12 @@ SolarEvo/
      - **推理态**：`torch.no_grad()` 下执行 `pred_out = model(batch_dict=batch_dict)`（**不传 `labels`**），校验 `pred_out.logits.shape == (2, prediction_length)` 且全部有限，确保共享推理路径不会因缺失标签报错。
   6. **返回载荷**：`(passed: bool, details: dict)`，包含 `failure_tag`（失败时）、截断后的 `message`、`total_params_m`、`forward_ms`、`model_class` 等诊断信息。
 
+  7. **实现约定**：
+     - `timeout_s` 从开始导入模型时计时（torch 自身的加载另有 120s 余量）；单步耗时上限按 CPU 时间计，避免并发采样时误伤。
+     - 环境故障（缺 torch、batch factory 损坏）抛 `L1SetupError`，不作为模型失败返回。
+     - 梯度为 `None` 的参数允许存在，数量记入 `params_without_grad`；全部缺失或为零才失败。
+     - M6 用默认预设即可。M8 需补充 `timestamp_win`、`tsfm_predict` 两列，并设 `config_overrides={"response.enabled": False}`（只覆盖 Axial 分支）。M4 依赖目标仓库中不存在的 `pipelines.forecasting`，目前无法校验。
+
 ### 3.2 `solarevo/verifiers/l2_proxy_runner.py`（L2 分钟级短 Epoch 代理）
 - **签名**：匹配 `L2VerifierFn = Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]]`。
 - **目标与硬性不变量**（严格对齐 `NextGenPVForecast/pipelines/training.py` 与 `pipelines/evaluation_metrics.py`）：
@@ -86,15 +100,23 @@ SolarEvo/
        $$\Delta_{\text{gain}} = \sum_{k} \tilde{w}_k \cdot \frac{s_k(\text{exp}) - s_k(\text{exp\_0})}{\max(|s_k(\text{exp\_0})|, \epsilon)}$$
      - **单榜防退化护栏**（可配阈值，默认 `-0.01` 即单榜相对退化超 1%）：检测是否存在牺牲某榜换总分的作弊行为，触发时在返回结果中显式标记（或按策略压低有效增益）。
   4. **诊断闭环联动**：L2 成功后返回 `{"metrics": {...}, "delta_gain": float, "pred_parquet_path": ..., "regression_guard_triggered": bool}`，并支持可插拔回调 `on_l2_complete` 将预测 parquet 交由 `pv_diagnose.py` 自动回填 `ctx.diagnoses[exp_id]`。
+  5. **实现约定**：
+     - 评分规则：固定 seed 训练一次，用冻结的 `evaluate_bundle` 对**最终 checkpoint** 评分，基线与实验一致。训练用 `mode=train`，因为 `train_validate` 会拒绝无法给四榜全部评分的验证集。
+     - 评分相关列（容量、目标、时间、场站）由 `L2ProxyConfig.data_columns` 固定，不读取可被改写的 YAML，否则调大 `capacity_col` 即可抬高所有分数。
+     - 基线有分而实验缺失的榜会触发护栏；四榜均不可比时返回失败，绝不返回 `delta_gain=None`。触发护栏时，`verify_and_run` 会把 `regression_guard_triggered` / `regressed_boards` / `lost_metrics` 一并返回给模型。
+     - 改动不在 `exp_<base_model>/` 内（不会被训练），或工作区代码与目标实验快照不一致时，训练前即拒绝。
+     - 模型代码与评分在同一进程内，蓄意在内存中篡改评分器的代码无法检测。
 
 ### 3.3 `solarevo/verifiers/workspace.py`（并发工作区隔离 & 基线 `exp_0` 缓存）
 为支撑 Phase 2 多站批跑与 Phase 4 `veRL` 并发 `G=8` GRPO 采样，环境层必须提供以下两项基础设施：
-- **`WorkspaceManager`（轻量只读 symlink 沙盒）**：
-  - 接收外部只读源仓库路径（如 `--target-repo ../NextGenPVForecast`）与运行根目录。
-  - 为每个 Episode 创建独立隔离目录（如 `.solarevo_runs/<episode_id>/workspace/`）：
-    - 冻结只读目录（`pipelines/`、`eval_shell/`、`interfaces/`、`docs/` 等）通过 **symlink 挂载**至源仓库（零磁盘拷贝，且物理路径检查禁止写入源仓库）；
-    - 可变目录 `forecast_backbones/` 下仅将允许改写的 `exp_*` 目标目录做独立拷贝，避免并发 Episode 互相踩文件。
-  - 支持上下文管理器（`with WorkspaceManager(...) as ws_root:`）及安全的清理策略（可选保留最优补丁产物，清理临时目录；清理时严禁沿 symlink 删除源仓库文件！）。
+- **`WorkspaceManager`（独立拷贝沙盒）**：
+  - 接收外部只读源仓库路径（如 `--target-repo ../nextgenpvforecast`）、运行根目录与基线模型名（如 `m6`）。
+  - 为每个 Episode 创建独立隔离目录 `<runs_root>/<episode_id>/workspace/`：
+    - 冻结目录（`pipelines/`、`interfaces/`、`docs/`、`eval_shell/`、`train_shell/`）为**真实拷贝**（合计约 5 MB）。**不能用 symlink**：上游用 `Path(__file__).resolve()` 定位根目录，symlink 会指回源仓库，静默训练未打补丁的代码与 YAML；`ToolContext` 也会拒绝读取解析到工作区之外的路径。只有大体积外部数据 / 权重才使用 symlink。
+    - 可变目录 `forecast_backbones/exp_<model>/` 由源仓库的 `forecast_backbones/<model>/` 拷贝生成（源仓库没有 `exp_*` 目录）。
+    - `forecast_backbones/<model>` 是指向 `exp_<model>` 的工作区内相对链接：上游按模型名（`m4`/`m6`/`m7`/`m8`）分派，因此 L2 仍以 `m6` 为模型名，加载到的是打过补丁的代码。
+  - `verify_frozen(workspace)` 比对创建时记录在内存中的摘要，发现冻结代码被改动即报错；L2 在训练前后各检查一次，防止模型代码篡改评分器。
+  - 支持上下文管理器与安全清理（只删除自己创建的目录，链接只移除不跟随；可选保留 `exp_<model>` 产物）。
 - **`BaselineCache`（`exp_0` 基线预热与磁盘缓存）**：
   - 按确定性指纹（至少包含 `station_id`/数据切分指纹、L2 代理配置摘要、基线模型代码哈希）在本地磁盘做原子 JSON 缓存（写临时文件再 `os.replace`，防并发写冲突）。
   - 缓存 `exp_0` 的 4 榜基线分数 `metrics` 与初始诊断 JSON，新 Episode 启动时直接注入 `ToolContext`，避免重复训练基线。
@@ -109,20 +131,31 @@ SolarEvo/
   - `horizon_decay`：超短期（1–16 步）vs 短期（17–192 步）误差衰减特征；
   - `spectral_and_stationarity`：主周期、ADF 非平稳检验 p 值、残差高滞后自相关（ACF）。
 
-### 3.5 `solarevo/runtime/runner.py`（环境状态机与 OpenAI 客户端解耦 + Trial 级 State Folding）
+### 3.5 `solarevo/runtime/`（[已完成] 单 Agent + Trial 级 State Folding）
 - **核心机制**（借鉴 FoldGRPO `arXiv:2510.11967`、ReSum-GRPO `arXiv:2509.13313`、AIDE `arXiv:2502.13138`）：
   1. **常驻干净上下文**：`~400 Token System Prompt` + 初始 `exp_0` 机理 JSON + `Lineage Table`（每轮 Trial 仅占 1 行：`exp_id | parent | action_type | hypothesis_brief | L1 | delta_gain | tag`）。
-  2. **Trial 临时分支（Ephemeral Debug Sub-loop）**：单轮内模型输出思考链 + 单个 OpenAI `tool_call`；若 L1 报错，原地最多自修 `max_l1_retries` 次。
-  3. **触发 State Folding**：当本轮拿到 L2 结果、触发 `rollback` 或 L1 耗尽时，将本轮交互打包为一个独立分段 `segment_k` 写入 `trace.jsonl`（每条消息带精确 `loss_mask: 1 | 0`），更新 1 行到 `Lineage Table`，**清空本轮几千字 Traceback** 后开启 `segment_(k+1)`！
+  2. **Trial 临时分支（Ephemeral Debug Sub-loop）**：单轮内模型输出思考链 + 单个 OpenAI `tool_call`。若 L1 报错，原地最多自修 `max_l1_retries` 次（即第 `max_l1_retries + 1` 次 L1 失败时折叠）。只计失败次数，**修复补丁不会重置该计数**（由 `SolarEvoEnv` 维护，与工具内按实验节点计的 `l1_retries_used` 相互独立）。
+  3. **触发 State Folding**：当本轮拿到 L2 结果、触发 `rollback` 或 L1 耗尽时，将本轮交互打包为一个独立分段 `segment_k` 写入 `trace.jsonl`（每条消息带精确 `loss_mask: 1 | 0`），更新 1 行到 `Lineage Table`，**清空本轮几千字 Traceback** 后开启 `segment_(k+1)`！L1 耗尽时工作区自动还原到本 Trial 内最近一个通过 L1 的版本（没有则回到起点），并在下一分段的提示中用一行说明还原位置与最后的错误。
+     **Trial 预算**：每次 L2 消耗 1 次；L1 耗尽、或出现过 L1 失败后未跑 L2 就 `rollback` 的 Trial 同样消耗 1 次，防止只写坏代码的轨迹绕过 `max_trials`。
   4. **跨模型协议与 veRL GRPO 三项硬性解耦原则**（DeepSeek 老师 → Qwen 7B/8B/27B 学生）：
      - **思考链归一化**：同时兼容 DeepSeek `message.reasoning_content` 与 Qwen `<think>/<thought>` 正文标签，落盘统一存为模型无关的独立 `"reasoning"` 字段（不输出冗余 `null` 键）。
      - **模型无关结构化落盘 + SFT 导出适配**：`trace.jsonl` 不硬编码任何单一模型的 Chat Template 特殊 token；通过轻量 `sft_export.py` 调用目标学生模型自身的 `tokenizer.apply_chat_template(messages, tools=OPENAI_TOOL_SCHEMAS)` 渲染。
      - **纯 Python 环境状态机与 OpenAI HTTP 客户端解耦**：对外推理统一走无状态 OpenAI `/v1/chat/completions`（不采用 `/v1/responses`）；环境状态机（`ToolContext` + `ToolRegistry` + State Folding）不依赖 HTTP SDK，供 Phase 4 `veRL` 直接嵌入 Multi-turn Rollout Loop，全程保留精确 `token_ids` 与 `loss_mask`，杜绝重分词漂移（Retokenization Drift）。
+  5. **LLM 客户端解耦**：通过标准 OpenAI-compatible SDK（`base_url` + `api_key` + `model`）调用，支持零改动切换家内 `DeepSeek V4.1` 与本地 `vLLM (Qwen3-8B)`。DeepSeek 在带 `tools` 的请求中要求回传历史 `reasoning_content`（否则 HTTP 400），新版 vLLM 字段名为 `reasoning`，由 `OpenAIChatClient(reasoning_field=...)` 配置。
+  6. **两层解耦**：`SolarEvoEnv` 不依赖 HTTP / OpenAI SDK，接口为 `reset() -> messages` 与 `step(action, response_token_ids=None) -> (observations, folded_segment, done, info)`；`OpenAIRunner` 只负责调用 LLM。
+
+**veRL 接入约定（避免重分词漂移）**：
+- 同一分段内只对 `observations` 分词并追加到已采样的 token 序列之后，**不要**对 assistant 消息重新渲染。
+- `folded_segment` 非空时结束当前序列；若未 `done`，以 `info["next_messages"]` 作为新序列的 prompt。
+- 采样得到的 id 经 `response_token_ids` 传入后原样保存在 `folded_segment.response_token_ids`（每条 assistant 消息一项），不写入 `trace.jsonl`。
+- `observations` 通常是 `role=tool`；模型未调用工具时是一条 `role=user` 的提示，连续 3 次则终止。
 
 ### 3.6 `trace.jsonl` 落盘规范（同时兼容 `veRL` 与 `pulsar/harness_optimization`）
 每行一条完整 Episode JSON：
 ```json
 {
+  "trace_schema_version": "solarevo-trace/1",
+  "tools_schema_version": "sha256:...",
   "episode_id": "ep_20261221_001",
   "station_id": "station_01",
   "split_group": "held_in",
@@ -141,11 +174,17 @@ SolarEvo/
         {"role": "assistant", "reasoning": "...", "content": "", "tool_calls": [...], "loss_mask": 1},
         {"role": "tool", "tool_call_id": "call_...", "content": "{...}", "loss_mask": 0}
       ],
-      "failure_tag": null,
+      "fold_reason": "l2_result",
       "delta_gain": 0.0085
     }
   ],
   "best_exp_id": "exp_1",
-  "final_reward": 0.82
+  "termination_reason": "finish"
 }
 ```
+
+- 值为空的键一律省略（如成功 Trial 没有 `failure_tag`；未改动代码的收尾分段没有 `exp_id`）。
+- `tool_calls[].function.arguments` 保持 OpenAI 标准的 JSON 字符串；导出 SFT 时才转为对象。
+- `final_reward` 由 Phase 4 奖励函数计算，运行时暂不写入。
+
+**SFT 导出**：`python -m solarevo.runtime.sft_export runs/trace.jsonl runs/sft.jsonl`，每个分段一条样本：`messages`、`tools`、与 `messages` 对齐的 `loss_mask`、`metadata`。没有有效工具调用的轮次会被剔除（计入 `metadata.dropped_turns`），否则 Qwen3 模板会丢弃此前轮次的 `<think>`。读取时请逐行 `json.loads`；`datasets.load_dataset("json")` 会给 `arguments` 补 `null` 键。
