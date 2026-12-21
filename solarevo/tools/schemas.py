@@ -1,0 +1,169 @@
+"""OpenAI Chat Completions function-calling schemas for the 5 controlled atomic tools.
+
+Every schema sets `additionalProperties: false` to prevent null-key bloat.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_diagnosis",
+            "description": (
+                "Read the compact structured physical/statistical diagnosis JSON produced by "
+                "ts-diagnose for a given experiment (e.g., exp_0 baseline or a completed exp_k). "
+                "Covers periodicity, non-stationarity, clear-sky vs cloudy-ramp error slices, and 4-board scores."
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "exp_id": {
+                        "type": "string",
+                        "description": "Experiment identifier, e.g. 'exp_0' or 'exp_1'.",
+                    }
+                },
+                "required": ["exp_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_code",
+            "description": (
+                "Read a bounded line range (at most 120 lines per call) from an allowlisted source "
+                "or config file inside NextGenPVForecast (e.g., forecast_backbones/ or interfaces/)."
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside workspace, e.g. 'forecast_backbones/exp_m6/transformer_models.py'.",
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-based inclusive start line number.",
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "1-based inclusive end line number (end_line - start_line < 120).",
+                    },
+                },
+                "required": ["path", "start_line", "end_line"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "apply_patch",
+            "description": (
+                "Apply a targeted hyperparameter or model-module edit inside the mutable whitelist "
+                "(forecast_backbones/exp_*/). Frozen pipelines/ and eval_shell/ are strictly read-only. "
+                "Requires an explicit action_type and mechanism-grounded hypothesis."
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "file_path": {
+                        "type": "string",
+                        "description": "Relative path under forecast_backbones/exp_*/, e.g. 'forecast_backbones/exp_m6/transformer_models.py'.",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["replace_block", "write_file"],
+                        "description": "'replace_block' replaces an exact snippet; 'write_file' creates or overwrites a file.",
+                    },
+                    "action_type": {
+                        "type": "string",
+                        "enum": ["Follow-up", "Composition"],
+                        "description": "'Follow-up' for hyperparameter/local tuning; 'Composition' for module/MoE architecture changes.",
+                    },
+                    "hypothesis": {
+                        "type": "string",
+                        "minLength": 10,
+                        "description": "Concise mechanism hypothesis linking ts-diagnose evidence to this edit.",
+                    },
+                    "target_block": {
+                        "type": "string",
+                        "description": "Exact existing text block to replace (required when mode='replace_block').",
+                    },
+                    "replacement": {
+                        "type": "string",
+                        "description": "Replacement text block (or full file contents when mode='write_file').",
+                    },
+                },
+                "required": ["file_path", "mode", "action_type", "hypothesis", "replacement"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "verify_and_run",
+            "description": (
+                "Verify and execute the current experiment inside the isolated sandbox. "
+                "mode='l1' runs fast (1-2s) AST + M6 contract forward/backward shape & NaN checks; "
+                "mode='l2' runs short-epoch proxy training (requires L1 pass first) and returns ODS/Nanwang 4-board scores; "
+                "mode='l3' runs full evaluation (disabled during fast RL rollout)."
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["l1", "l2", "l3"],
+                        "description": "Verification fidelity level.",
+                    },
+                    "exp_id": {
+                        "type": "string",
+                        "description": "Optional experiment ID to verify; defaults to current active experiment.",
+                    },
+                },
+                "required": ["mode"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rollback_or_finish",
+            "description": (
+                "Either roll back the mutable workspace to a better historical experiment node "
+                "(mode='rollback') to branch anew, or finalize the episode and submit the best "
+                "experiment patch with a concise summary (mode='finish')."
+            ),
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["rollback", "finish"],
+                        "description": "Whether to rollback to a prior snapshot or finish the episode.",
+                    },
+                    "target_exp_id": {
+                        "type": "string",
+                        "description": "Experiment ID to restore (rollback) or submit as best (finish).",
+                    },
+                    "summary": {
+                        "type": "string",
+                        "minLength": 5,
+                        "description": "Brief reason for rollback or final attribution summary.",
+                    },
+                },
+                "required": ["mode", "target_exp_id", "summary"],
+            },
+        },
+    },
+]

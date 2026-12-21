@@ -1,0 +1,199 @@
+"""Unit tests for SolarEvo's 5 controlled atomic tools."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from solarevo.tools import FailureTag, ToolContext, ToolRegistry
+
+
+class TestControlledAtomicTools(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+        # Create frozen and mutable directories mimicking NextGenPVForecast
+        (self.root / "pipelines").mkdir()
+        (self.root / "pipelines" / "training.py").write_text("# frozen training pipeline\n", encoding="utf-8")
+        (self.root / "eval_shell").mkdir()
+        (self.root / "eval_shell" / "eval_unified.py").write_text("# frozen evaluator\n", encoding="utf-8")
+
+        (self.root / "forecast_backbones" / "exp_m6").mkdir(parents=True)
+        self.model_rel = "forecast_backbones/exp_m6/transformer_models.py"
+        (self.root / self.model_rel).write_text(
+            "class M6Model:\n"
+            "    def __init__(self, cfg):\n"
+            "        self.dropout = 0.1\n",
+            encoding="utf-8",
+        )
+
+        self.ctx = ToolContext(
+            workspace_root=self.root,
+            diagnoses={
+                "exp_0": {
+                    "station": "station_01",
+                    "regime_error": {"clear_sky_mae": 0.031, "cloudy_ramp_mae": 0.148},
+                    "metrics": {"nanwang_short": 84.2, "ods_short": 83.5},
+                }
+            },
+            max_trials=5,
+            max_l1_retries=2,
+            significance_delta=0.002,
+            l1_verifier=lambda ws, node: (True, {"shape_ok": True, "params_m": 4.2}),
+            l2_verifier=lambda ws, node: (
+                True,
+                {"metrics": {"nanwang_short": 85.1, "ods_short": 84.3}, "delta_gain": 0.009},
+            ),
+        )
+        self.reg = ToolRegistry(self.ctx)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_get_diagnosis_and_missing(self) -> None:
+        r_ok = self.reg.dispatch("get_diagnosis", {"exp_id": "exp_0"})
+        self.assertTrue(r_ok.ok)
+        self.assertEqual(r_ok.result["diagnosis"]["station"], "station_01")
+
+        r_bad = self.reg.dispatch("get_diagnosis", {"exp_id": "exp_99"})
+        self.assertFalse(r_bad.ok)
+        self.assertEqual(r_bad.failure_tag, FailureTag.FORMAT_ERR.value)
+
+    def test_read_code_whitelist_and_bounds(self) -> None:
+        r_ok = self.reg.dispatch("read_code", {"path": self.model_rel, "start_line": 1, "end_line": 3})
+        self.assertTrue(r_ok.ok)
+        self.assertIn("1: class M6Model:", r_ok.result["content"])
+
+        # Block reading frozen evaluator or path traversal
+        r_forbid = self.reg.dispatch("read_code", {"path": "eval_shell/eval_unified.py", "start_line": 1, "end_line": 10})
+        self.assertFalse(r_forbid.ok)
+        self.assertEqual(r_forbid.error["code"], "READ_FORBIDDEN")
+
+        r_escape = self.reg.dispatch("read_code", {"path": "../secret.txt", "start_line": 1, "end_line": 5})
+        self.assertFalse(r_escape.ok)
+
+        r_large = self.reg.dispatch("read_code", {"path": self.model_rel, "start_line": 1, "end_line": 200})
+        self.assertFalse(r_large.ok)
+        self.assertEqual(r_large.error["code"], "LINE_RANGE_TOO_LARGE")
+
+    def test_apply_patch_blocks_frozen_and_tracks_lineage(self) -> None:
+        # Attempt reward hacking on frozen eval_unified.py must be blocked
+        r_hack = self.reg.dispatch(
+            "apply_patch",
+            {
+                "file_path": "eval_shell/eval_unified.py",
+                "mode": "write_file",
+                "action_type": "Composition",
+                "hypothesis": "Attempt to modify evaluator metric calculation.",
+                "replacement": "# hacked",
+            },
+        )
+        self.assertFalse(r_hack.ok)
+        self.assertEqual(r_hack.error["code"], "WRITE_FORBIDDEN")
+
+        # Valid Composition edit creates exp_1 snapshot
+        r_ok = self.reg.dispatch(
+            "apply_patch",
+            {
+                "file_path": self.model_rel,
+                "mode": "replace_block",
+                "action_type": "Composition",
+                "hypothesis": "Add cloudy-ramp gating branch to reduce sudden irradiance errors.",
+                "target_block": "        self.dropout = 0.1",
+                "replacement": "        self.dropout = 0.15\n        self.use_ramp_gate = True",
+            },
+        )
+        self.assertTrue(r_ok.ok)
+        self.assertEqual(r_ok.result["exp_id"], "exp_1")
+        self.assertEqual(r_ok.result["parent_exp_id"], "exp_0")
+        self.assertIn("use_ramp_gate", (self.root / self.model_rel).read_text(encoding="utf-8"))
+
+    def test_verify_l1_gate_before_l2_and_ast_catch(self) -> None:
+        # Inject syntax error
+        self.reg.dispatch(
+            "apply_patch",
+            {
+                "file_path": self.model_rel,
+                "mode": "write_file",
+                "action_type": "Composition",
+                "hypothesis": "Introduce MoE gating layer for cloudy ramp segments.",
+                "replacement": "class M6Model:\n    def broken(:\n        pass\n",
+            },
+        )
+        # L2 before L1 must be blocked
+        r_l2_early = self.reg.dispatch("verify_and_run", {"mode": "l2"})
+        self.assertFalse(r_l2_early.ok)
+        self.assertEqual(r_l2_early.error["code"], "L1_REQUIRED_BEFORE_L2")
+
+        # L1 catches AST SyntaxError
+        r_l1_fail = self.reg.dispatch("verify_and_run", {"mode": "l1"})
+        self.assertFalse(r_l1_fail.ok)
+        self.assertEqual(r_l1_fail.failure_tag, FailureTag.L1_SYNTAX_SHAPE.value)
+
+        # Fix code, pass L1, then pass L2
+        self.reg.dispatch(
+            "apply_patch",
+            {
+                "file_path": self.model_rel,
+                "mode": "write_file",
+                "action_type": "Composition",
+                "hypothesis": "Fix syntax in MoE gating layer and restore valid Python module.",
+                "replacement": "class M6Model:\n    def __init__(self, cfg):\n        self.use_moe = True\n",
+            },
+        )
+        r_l1_ok = self.reg.dispatch("verify_and_run", {"mode": "l1"})
+        self.assertTrue(r_l1_ok.ok)
+
+        r_l2_ok = self.reg.dispatch("verify_and_run", {"mode": "l2"})
+        self.assertTrue(r_l2_ok.ok)
+        self.assertTrue(r_l2_ok.result["significant_gain"])
+        self.assertEqual(self.ctx.used_trials, 1)
+
+    def test_rollback_and_finish(self) -> None:
+        self.reg.dispatch(
+            "apply_patch",
+            {
+                "file_path": self.model_rel,
+                "mode": "replace_block",
+                "action_type": "Follow-up",
+                "hypothesis": "Increase dropout to mitigate overfitting on clear-sky segments.",
+                "target_block": "        self.dropout = 0.1",
+                "replacement": "        self.dropout = 0.3",
+            },
+        )
+        self.assertIn("0.3", (self.root / self.model_rel).read_text(encoding="utf-8"))
+
+        # Rollback to exp_0 restores original 0.1
+        r_rb = self.reg.dispatch(
+            "rollback_or_finish",
+            {"mode": "rollback", "target_exp_id": "exp_0", "summary": "Revert noisy dropout branch."},
+        )
+        self.assertTrue(r_rb.ok)
+        self.assertIn("0.1", (self.root / self.model_rel).read_text(encoding="utf-8"))
+
+        # Finish episode
+        r_fin = self.reg.dispatch(
+            "rollback_or_finish",
+            {"mode": "finish", "target_exp_id": "exp_0", "summary": "Conclude episode with verified baseline."},
+        )
+        self.assertTrue(r_fin.ok)
+        self.assertTrue(self.ctx.finished)
+
+    def test_schemas_forbid_additional_properties_and_no_null_keys(self) -> None:
+        self.assertEqual(len(self.reg.schemas), 5)
+        for item in self.reg.schemas:
+            self.assertFalse(item["function"]["parameters"]["additionalProperties"])
+
+        # JSON string arguments with null optional key are safely stripped
+        r = self.reg.dispatch("verify_and_run", json.dumps({"mode": "l1", "exp_id": None}))
+        self.assertTrue(r.ok)
+        payload = r.to_dict()
+        self.assertNotIn("error", payload)
+        self.assertNotIn("failure_tag", payload)
+
+
+if __name__ == "__main__":
+    unittest.main()
