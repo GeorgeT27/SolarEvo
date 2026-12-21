@@ -29,7 +29,8 @@ SolarEvo/
 │   │   ├── runner.py            # OpenAIRunner：用客户端驱动 SolarEvoEnv
 │   │   ├── trace_logger.py      # 分段 trace.jsonl 落盘
 │   │   └── sft_export.py        # trace.jsonl → Qwen apply_chat_template 样本
-│   └── cli.py                   # [待实现] 终端入口 (solarevo run / chat，支持 --target-repo)
+│   └── cli.py                   # [待实现] 统一终端入口 (solarevo run / batch / check-env / export-sft)
+├── pyproject.toml               # [待实现] 极简打包配置，注册 solarevo CLI 入口
 └── tests/
     ├── test_atomic_tools.py     # [已完成] 5 原子工具
     ├── test_runtime_messages.py # [已完成] 归一化
@@ -206,3 +207,22 @@ SolarEvo/
 - `final_reward` 由 Phase 4 奖励函数计算，运行时暂不写入。
 
 **SFT 导出**：`python -m solarevo.runtime.sft_export runs/trace.jsonl runs/sft.jsonl`，每个分段一条样本：`messages`、`tools`、与 `messages` 对齐的 `loss_mask`、`metadata`。没有有效工具调用的轮次会被剔除（计入 `metadata.dropped_turns`），否则 Qwen3 模板会丢弃此前轮次的 `<think>`。读取时请逐行 `json.loads`；`datasets.load_dataset("json")` 会给 `arguments` 补 `null` 键。
+
+### 3.7 `solarevo/cli.py`（统一终端入口与 `pyproject.toml`）
+极薄的装配与调度入口，零业务逻辑侵入，同时支持 `python -m solarevo.cli ...` 与 `pip install -e .` 后直接调用 `solarevo ...`（在根目录补极简 `pyproject.toml` 注册 `solarevo = "solarevo.cli:main"`）。
+
+提供 **4 个子命令**：
+1. **`solarevo run`（单 Episode 端到端运行）**：
+   - 支持 `--config <episode.yaml>` + 常用 CLI 参数覆盖（`--target-repo`、`--base-model`、`--train-dir`、`--valid-dir`、`--station-id`、`--split-group`、`--model`、`--base-url`、`--api-key-env`、`--reasoning-field`、`--max-trials`、`--epochs`/`--max-steps`、`--runs-root`、`--trace-out`、`--cache-dir`、`--keep-mutable`、`--cuda-visible-devices`）。
+   - 完整生命周期装配：`WorkspaceManager` 建隔离工作区 → 查 `BaselineCache`（未命中则自动预热 `exp_0` L2 + `pv_diagnose` 并写缓存）→ 注入 `l1_contract`、`l2_proxy_runner`（挂 `on_l2_complete` 自动诊断回调）与 `ToolContext` → 启动 `SolarEvoEnv` + `OpenAIChatClient` + `OpenAIRunner` + `TraceLogger` → 打印紧凑 Episode 摘要并确保异常时也能记录轨迹与安全清理工作区。
+2. **`solarevo batch`（多站 / 多种子并发产轨）**：
+   - 读取任务清单 YAML/JSON，支持 `--workers N` 与 `--gpus 0,1,...` 自动轮询分配 `CUDA_VISIBLE_DEVICES`；
+   - 多 Episode 共享 `BaselineCache`，并发安全追加写入同一 `trace.jsonl`（使用文件锁/主进程汇聚避免 JSONL 交错损坏）；末尾打印汇总统计（完成数、失败数、L1 通过率、平均 `delta_gain`）。
+3. **`solarevo check-env`（新机器 / 南网现场 3 秒自检 Dry-run）**：
+   - 不跑重训练：校验 `--target-repo` 完整度与基线模型目录、在隔离沙盒内跑一次 `l1_contract` 校验、检测 PyTorch/CUDA 可用性，并可选探测 LLM `/v1/chat/completions` 连通性（支持 `--skip-llm` 离线检查），输出清晰 PASS/FAIL 清单与非零退出码。
+4. **`solarevo export-sft`（SFT 导出快捷入口）**：
+   - 薄封装 `solarevo.runtime.sft_export`，统一命令行体验。
+
+**安全与工程护栏**：
+- API Key 仅从环境变量读取（支持 `--api-key-env`，默认 `OPENAI_API_KEY`），**严禁**明文写入日志、`trace.jsonl` 或落盘配置；
+- CLI 层与各底层模块保持松耦合，便于单测使用 fake client / fake verifier 进行端到端编排测试（无需真实 GPU 或外网 LLM）。
