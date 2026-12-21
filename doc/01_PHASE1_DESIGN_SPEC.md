@@ -19,8 +19,8 @@ SolarEvo/
 │   │   ├── workspace.py         # 并发工作区隔离 (WorkspaceManager 冻结代码独立拷贝) + exp_0 基线缓存 (BaselineCache)
 │   │   ├── l1_contract.py       # 1-2s CPU 子进程：通用模型契约校验 (可插拔 ContractSpec / forward/backward/inference/NaN/预算)
 │   │   └── l2_proxy_runner.py   # 分钟级子进程：调用冻结 execute_training 短 Epoch 代理 + 4 榜打分与增益计算
-│   ├── diagnose/                # [待实现] 从 ts-diagnose 抽离的纯 Python 机理计算核
-│   │   └── pv_diagnose.py       # 逐站预测 vs 真值 → 紧凑机理 JSON (<500 Token)
+│   ├── diagnose/                # [待实现] 纯 Python 两层渐进式光伏机理计算核
+│   │   └── pv_diagnose.py       # predictions.parquet + 可选训练动态 → Layer 1 总览 (~500–650 Token) + Layer 2 按需下钻
 │   ├── runtime/                 # [已完成] 环境状态机 + OpenAI 驱动 + 轨迹记录与导出
 │   │   ├── env.py               # SolarEvoEnv：纯 Python 状态机（工具、折叠、预算、终止、loss_mask）
 │   │   ├── messages.py          # 思考链 / tool_calls 归一化（DeepSeek、vLLM、Qwen）
@@ -44,7 +44,7 @@ SolarEvo/
 ## 2. 已完成模块：`solarevo/tools/`（请勿破坏现有契约）
 
 5 个受控原子工具已实现并全部通过单元测试：
-1. `get_diagnosis(exp_id)`：读取 `ToolContext.diagnoses[exp_id]` 的紧凑机理 JSON。
+1. `get_diagnosis(exp_id, section="summary")`：读取 `ToolContext.diagnoses[exp_id]` 的两层渐进式机理 JSON（默认返回 Layer 1 `summary` 体检总表；可选按需下钻 `section ∈ {"summary", "hourly", "stations", "worst_cases", "compare"}`，100% 向后兼容旧单参数调用与扁平字典）。
 2. `read_code(path, start_line, end_line)`：读白名单（`forecast_backbones/`, `interfaces/`, `docs/`），单次 $\le 120$ 行。
 3. `apply_patch(file_path, mode, action_type, hypothesis, replacement, target_block=None)`：写白名单（仅 `forecast_backbones/exp_*/`），强绑 `action_type ∈ {Follow-up, Composition}` 与 `hypothesis`（$\ge 10$ 字符），自动打快照与记录 `parent_exp_id`。
 4. `verify_and_run(mode, exp_id=None)`：`l1` 先跑 `ast.parse` 再调可注入的 `ctx.l1_verifier`；`l2` 强制要求 L1 先通过并消耗 1 次 Trial 预算，自动按 `ctx.significance_delta` 判定 `NO_SIGNIFICANT_GAIN`；报错自动截断尾 30 行。
@@ -123,13 +123,31 @@ SolarEvo/
 
 *(注：3.1–3.3 锁定了外部契约、安全隔离边界、失败归因与并发不变量；内部辅助类划分、配置数据类组织方式与日志细节由实现者按工程最佳实践自主设计。)*
 
-### 3.4 `solarevo/diagnose/pv_diagnose.py`（纯 Python 光伏机理核）
-- **输入**：验证集逐站预测结果与真值（parquet / DataFrame）。
-- **输出**：`<500 Token` 紧凑结构化 JSON，写入 `ctx.diagnoses[exp_id]`，包含：
-  - `metrics`：四榜当前得分；
-  - `regime_breakdown`：晴天平稳段 vs 多云/辐照度骤降突变段（按 `general_ghi` 波动率分桶）MAE/RMSE 对比；
-  - `horizon_decay`：超短期（1–16 步）vs 短期（17–192 步）误差衰减特征；
-  - `spectral_and_stationarity`：主周期、ADF 非平稳检验 p 值、残差高滞后自相关（ACF）。
+### 3.4 `solarevo/diagnose/pv_diagnose.py`（纯 Python 两层渐进式光伏机理核）
+- **定位**：纯文本 Agent（面向无视觉编码器的 `Qwen 7B/8B/27B`）的“眼睛”，直接从 L2 评估落盘的 `predictions.parquet`（标准 5 列：`station`、`timestamp_win`、`cap`、`observe_power_future`、`observe_power_predict`）+ 可选的训练结构化状态（如 `trainer_state.json`）与可选气象特征列实时计算（纯 NumPy/Pandas，单次 `<1s`，不依赖图像/视觉、不强绑 `statsmodels`、不从非结构化训练文本 log 中正则抓取）。
+- **双模与通用长度适配**：
+  - **独立模式（默认）**：仅凭 `predictions.parquet` 5 列即可独立完成全部计算（利用归一化真值爬坡率 $|\Delta P_{\text{true}}|/\text{cap}$ 切分晴天平稳段 vs 多云突变段）；
+  - **气象增强模式（可选）**：若输入表附带或按 `(station, timestamp_win)` 关联了 `general_ghi_predict` / `tsfm_cov_predict`，优先用辐照度波动率切分工况，并可选输出相对提示基线的胜率；
+  - **通用步长适配**：预测长度按实际数组长度动态切分（192 步 / 15 分钟作为默认预设，不写死 192）。
+- **两层渐进式诊断结构（Summary + On-Demand Drill-down）**：
+  - 一次计算产出一份完整诊断包写入 `ctx.diagnoses[exp_id]`，由 `get_diagnosis(exp_id, section="summary")` 按需切片返回（严禁输出值为 `null` 的冗余键）：
+  - **Layer 1：体检总表（`section="summary"`，默认返回，目标 `~500–650 Token`）**：
+    1. `meta`：`exp_id`、`n_stations`、`n_windows`、`pred_len`、`regime_source`（`"ghi"` 或 `"power_ramp"`）；
+    2. `scores`：4 榜百分制准确率（`ods_ultra_short / ods_short / nanwang_ultra_short / nanwang_short`）及相对基线 `exp_0` 的升降（若提供）；
+    3. `regime_breakdown`：晴天平稳段 vs 多云突变段对比（`nrmse_pct`、`bias_pct`、`ratio`、`ramp_to_clear_ratio`）+ **MSE 误差分解（偏差项 Bias² / 振幅方差项 / 相位相关性项）** + **爬坡滞后步数（`ramp_lag_steps`）与方向命中率（`ramp_dir_acc`）**；
+    4. `diurnal_profile`：日内 4 关键物理时段（夜间 `20:00–06:00`、日出爬坡 `06:00–09:00`、正午尖峰 `10:00–14:00`、日落下降 `15:00–19:00`）误差与偏差；
+    5. `horizon_decay`：超短期（默认 1–16 步）、D+1 短期（17–96 步）、D+2 短期（97–192 步）误差衰减与比值；
+    6. `tail_and_physics`：误差分位数（`P50 / P90 / P99`）、`top_5pct_mse_share`（重尾集中度）、物理越界率（`negative_pred_ratio`、`over_cap_ratio`、`high_power_peak_bias_pct`）；
+    7. `residual_dynamics`：残差关键滞后自相关（`acf_lag1 / lag4 / lag16 / lag96`）、FFT 主周期步数、轻量平稳性指标；
+    8. `training_dynamics`（可选，当传入结构化训练状态如 `trainer_state.json` 时填充）：`train_loss_final`、`eval_loss_best`、`best_epoch_or_step`、`overfit_gap`（区分过拟合与欠拟合）。
+  - **Layer 2：按需下钻复查（每次 `~300–500 Token`）**：
+    - `section="hourly"`：24 小时逐小时 `nrmse_pct` 与 `bias_pct` 紧凑数组；
+    - `section="stations"`：分场站误差分布摘要 + 最差/最好 Top-K 场站剖面；
+    - `section="worst_cases"`：Top-3 最差突变窗口的结构化数值切片（场站、起报时间、容量、真值 vs 预测关键拐点变化，让纯文本模型“看见”错例）；
+    - `section="compare"`：当前 `exp_k` 与 `parent_exp_id` / `exp_0` 在核心切片上的逐项 Diff 表（如多云段降幅 vs 晴天段变化）。
+- **工具层向后兼容与 L2 闭环**：
+  - `solarevo/tools/schemas.py` 与 `atomic_tools.py` 中的 `get_diagnosis` 新增可选参数 `section`（默认 `"summary"`）；若 `ctx.diagnoses[exp_id]` 为旧版扁平字典，调用 `section="summary"` 必须无缝兼容返回原字典，确保现有 `tests/test_atomic_tools.py`、`tests/test_runtime_*.py` 100% 继续通过。
+  - 提供可插拔回调构建器（如 `make_l2_diagnosis_callback(ctx, ...)`），可直接挂入 `l2_proxy_runner.py` 的 `on_l2_complete` 回调，实现 L2 评估完成后自动计算并回填 `ctx.diagnoses[exp_id]` 的闭环。
 
 ### 3.5 `solarevo/runtime/`（[已完成] 单 Agent + Trial 级 State Folding）
 - **核心机制**（借鉴 FoldGRPO `arXiv:2510.11967`、ReSum-GRPO `arXiv:2509.13313`、AIDE `arXiv:2502.13138`）：
