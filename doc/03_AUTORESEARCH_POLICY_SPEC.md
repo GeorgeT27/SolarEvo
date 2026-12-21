@@ -109,37 +109,37 @@ solarevo/
 
 ---
 
-## 6. 离线文献卡片与 Experience Stripping
+## 6. 离线 PaSa 文献矿机（`solarevo/paper_rag/`）与 Experience Stripping
 
-### 6.1 卡片（`solarevo/paper_rag/`）
-论文由人事先准备，程序只读取和挑选，不联网、不建库、不调用 LLM。一个目录，每篇论文一个 `<id>.md`：
+> **设计升级（v2 · 离线 PaSa 架构）**：改编自字节跳动 Seed **PaSa**（`arXiv:2501.10120`，Crawler + Selector），彻底解决“不能联网”前提下 300–500 篇论文的高连通召回与可执行落地问题；同时 100% 向后兼容既有的静态 `.md` 卡片目录模式。
 
-```markdown
----
-title: "TimeXer: Empowering Transformers for Time Series Forecasting with Exogenous Variables"
-arxiv: "2402.19072"                  # 可选
-symptoms: [ramp_late, unused_input]  # 可选，取 4.1 表中的名字，另有 regime_conflict
-regions: [covariate_fusion]          # 可选
----
-## Mechanism
-为什么有效（1–3 句）
-## How
-具体怎么改：模块、公式、初始化
-## Caveats
-什么情况下无效
-```
+### 6.1 两阶段解耦：有网一次性造库 → 断网零依赖运行
+- **阶段 A（有网机一次性造库，打包 `pv_paper_kb/` 目录，约 60–100 MB）**：
+  - 统一标准 Schema（不写旧仓库专有适配器），将 30–50 篇精选种子论文（覆盖时序主干/多尺度、NWP 外生协变量、非平稳归一化、MoE/工况路由、频域滤波、光伏爬坡与相位/非对称损失）通过 **1–2 跳引文滚雪球** 扩展为 **300–500 篇高连通核心论文**，优先解析 arXiv LaTeX / ar5iv HTML 保证公式与章节结构不乱码；
+  - **金字塔分层存储（统一 Schema）**：每篇论文统一存元数据、分章节正文（`abstract / method / experiments`）、正/反向引文边（`cites` / `cited_by`），并原生支持可选字段 **`code_snippets`**（为重点论文附带精简核心 PyTorch `nn.Module` 片段，不存整仓冗余数据/权重）。
+  - 自包含目录产物：
+    - `papers.sqlite`：论文主表 + SQLite FTS5 BM25 索引 + `citation_edges`（正/反向引文图）+ 可选预提炼摘要表；
+    - `embeddings.npy` + `embedding_ids.json`（可选）：本地轻量 Embedding 模型（如 `bge-small-en-v1.5`）预编码的稠密向量矩阵（~1 MB，纯 NumPy 点积 `<1ms`，无需 Milvus/Chroma 等外部服务；缺失或未装模型时自动无缝降级为纯 BM25）；
+    - `paper_outcomes.jsonl`（运行期累积）：记录每篇论文在真实 L2 上带来的 `delta_gain` 与已验真的干净补丁片段（`Paper-to-Gain` 实测战绩账本，实现知识库自增长）。
 
-- 建议每张 150–250 Token；超过 250 会在行尾截断。
-- 有 `symptoms` 的卡片只按标签匹配；没有标签的按关键词（中英文）匹配，至少命中两个词。没有合适的卡片就不显示。
-- `solarevo check-paper-kb <dir>` 检查格式，并列出还没有卡片覆盖的病灶。
+### 6.2 断网运行期核心引擎（核心召回 + Crawler + Selector，先期核心实现重点）
+1. **跨词鸿沟翻译（`Symptom → Academic Query` + 失败排重）**：
+   - 将 `pv_diagnose` 暴露的物理病灶（`Symptom`）映射为标准学术查询词簇（规则底表零开销，且预留可选 LLM 结合当前代码/历史失败 `Lineage Table` 动态改写 2–3 条差异化 query 的钩子）；
+   - 显式传入已展示/已失败的 `exclude_paper_ids`，逼迫多轮探索切向正交新方法。
+2. **Offline Crawler（2 跳本地探索）**：
+   - **Hop 1（混合初筛）**：基于 **SQLite FTS5 BM25 + 可选本地 `.npy` 稠密向量（RRF 融合）** 召回 Top-15 候选；
+   - **Hop 2（引文图 + 语义近邻双扩展 `Expand`）**：沿本地 `cites` / `cited_by` 顺藤摸瓜挖掘演进/改进论文（例如由 `PatchTST` 顺 `cited_by` 捞出 `TimeXer`），对引文稀疏节点自动用向量余弦近邻兜底补全，彻底解决离线小库引文断链；
+   - 结合 `paper_outcomes.jsonl` 历史实测战绩给予适度先验加权/降权。
+3. **Offline Selector（精读筛选 + 生成可执行 `MethodDigest`）**：
+   - 从候选池筛选出最契合当前病灶且未尝试过的 Top-K（默认 `K=2`）论文，仅读取其 `method` 章节（及可选 `code_snippets`），提炼为极简 **`MethodDigest`**（每篇 `~200–250 Token`：核心机理、张量维度与模块逻辑、如何接入外层契约及暴露超参给 HPO、防 L1 踩坑提醒）；
+   - 支持**双模 Selector**：① 纯离线抽取式兜底（零 LLM 调用，单测与纯本地环境即可完整运行）；② 可选接入家内 `DeepSeek-V4.1-flash` 精读提炼器，产轨质量更高。
+4. **无缝接入 `ResearchContext` 与兼容旧卡片模式**：
+   - `PaSaHints` 实现与现有 `PaperHints` 相同的 `reset()` + `request(trigger, symptoms, ...)` 接口，自动识别 `--paper-kb <dir>` 是静态 `.md` 卡片目录还是离线 PaSa 目录（含 `papers.sqlite`），零侵入接入 `episode.py`、`cli.py` 与 `ExternalHints`；
+   - 预留有网机专用一次性滚雪球采集脚本 `solarevo/paper_rag/harvest.py` 接口（支持从 `seed_papers.yaml` 拉 OpenAlex / arXiv，或从本地预下载 Markdown/JSON 文件夹直接入库）。
 
-**格式仍可调整**：只有 `cards.py::load_cards` 依赖文件格式。
-
-### 6.2 触发
-开局一次；之后在 `structural_conflict`、区域 `saturated`、失败或显著跌分时，按当前版本剩余的病灶再选。每个 Episode 最多 3 次，每次最多 2 张，不重复。上下文每轮重置，所以卡片会保留在 prompt 中直到被替换。
-
-### 6.3 注入与剥离
-- 卡片（以及以后的 Skill）放在 prompt 的 `<external_hints>` 块中，每段轨迹记录 `external_hints_meta`。
-- `solarevo export-sft` 默认剥离该块，结果与从未注入时的 prompt 逐字相同；标记损坏则报错，不会悄悄漏掉。
-- **引用检测**：推理、假设或代码里若提到论文标题、arXiv 编号或“论文 / the hints”等，该样本默认不导出并计数。否则学生模型会学到引用看不见的来源。假设会经谱系表进入后续 prompt，因此后续片段也会检查。`--hint-leaks keep` 保留并标记。单独出现方法名不算引用。
-- 其余样本的 `reasoning`、工具调用和 `loss_mask` 原样保留。
+### 6.3 触发、注入与 Experience Stripping
+- **触发时机**：开局基于 `exp_0` 触发一次；之后在 `structural_conflict`、区域 `saturated`、失败或显著跌分时，按当前版本剩余病灶 + 排重列表再检索（每 Episode 最多 3 次，每次最多 2 篇，不重复，0 Trial 预算消耗）。
+- **注入与剥离**：
+  - 论文 `MethodDigest`（以及 Phase 3 SGPO Skill）统一放在 prompt 的 `<external_hints>` 隔离块中，每段轨迹独立记录 `external_hints_meta`（含命中论文 ID、来源跳数与检索分数）；
+  - `solarevo export-sft` 默认剥离 `<external_hints>` 块并启用引用泄漏检测（`--hint-leaks`），确保 `Qwen 7B / 8B / 27B` 吃进的是 `DeepSeek-V4.1-flash` 内化后的高质量 `reasoning`、工具调用与对齐的 `loss_mask`，迁至南网单卡断网环境零外挂高速运转。
+  - **实测战绩回写**：Episode 结束或每次 L2 结算后，可选将对应论文的 `delta_gain` 与胜出补丁摘要原子追加写入 `paper_outcomes.jsonl`，反哺后续 Selector 排序与 Phase 3 SGPO。
