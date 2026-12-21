@@ -15,9 +15,9 @@ SolarEvo/
 │   │   ├── context.py           # ToolContext (路径白名单、谱系 ExperimentNode、快照回滚)
 │   │   ├── schemas.py           # 5 工具 OpenAI function-calling JSON Schema
 │   │   └── atomic_tools.py      # 5 原子工具实现 + ToolRegistry 分发器
-│   ├── verifiers/               # [待实现] 接入 NextGenPVForecast 的真实 L1 / L2 校验器与隔离基础设施
+│   ├── verifiers/               # [待实现] 通用 L1 / L2 校验器与并发隔离基础设施
 │   │   ├── workspace.py         # 并发工作区隔离 (WorkspaceManager 只读 symlink) + exp_0 基线缓存 (BaselineCache)
-│   │   ├── l1_m6_contract.py    # 1-2s CPU 子进程：M6 契约 forward/backward/inference/shape/NaN/参数量上限
+│   │   ├── l1_contract.py       # 1-2s CPU 子进程：通用模型契约校验 (可插拔 ContractSpec / forward/backward/inference/NaN/预算)
 │   │   └── l2_proxy_runner.py   # 分钟级子进程：调用冻结 execute_training 短 Epoch 代理 + 4 榜打分与增益计算
 │   ├── diagnose/                # [待实现] 从 ts-diagnose 抽离的纯 Python 机理计算核
 │   │   └── pv_diagnose.py       # 逐站预测 vs 真值 → 紧凑机理 JSON (<500 Token)
@@ -46,29 +46,31 @@ SolarEvo/
 
 ## 3. 待实现模块详细接口规范
 
-### 3.1 `solarevo/verifiers/l1_m6_contract.py`（L1 秒级契约校验器）
+### 3.1 `solarevo/verifiers/l1_contract.py`（通用 L1 秒级模型契约校验器）
 - **签名**：匹配 `L1VerifierFn = Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]]`，直接注入 `ToolContext(l1_verifier=...)`。
-- **目标与硬性不变量**（严格对齐目标仓库 `NextGenPVForecast/docs/HPO_MODEL_CONTRACT.md`）：
+- **核心设计：通用校验引擎与可插拔 `ContractSpec` 解耦**（不绑死 M6，天然兼容 M1–M8 及未来任意外部光伏预测模型）：
   1. **子进程强隔离**：在独立子进程中执行（`start_new_session=True`，`timeout=30s`，强制 `CUDA_VISIBLE_DEVICES=""` 纯 CPU 快检）；超时必须按进程组 `os.killpg` 强杀以防死循环或泄漏。结果通过临时 JSON 文件回传（不依赖 stdout，防止用户代码中的 `print()` 破坏解析）。
-  2. **模型发现与构造校验**（对齐 `NextGenPVForecast/pipelines/model_registry.py`）：
-     - 由 `node.changed_files` 定位被修改的 `forecast_backbones/<exp_dir>/transformer_models.py`（若仅改了 YAML 配置则回溯同目录的 `transformer_models.py`）。
-     - 按 `NextGenPVForecast` 默认注册约定，定位模块内**第一个本地定义**（`cls.__module__ == mod.__name__`）的 `torch.nn.Module` 子类（确保主模型类位于辅助子模块之前，与上游注册表一致；实现上可结合 `inspect.signature` 核验构造器接受单个 `config` dict）。
-     - 读取对应 YAML 配置并实例化 `model = ModelClass(config)`，校验：
-       - `.prediction_length == 192`（滚动推理需 `.context_length == 672` 或配置声明值）；
+  2. **可插拔输入契约（`ContractSpec` / `dummy_batch_factory`）**：
+     - 通过配置对象 `ContractSpec` 描述目标模型的输入/输出契约（如 `prediction_length`、`context_length`、输入列 Schema、是否支持自定义 `dummy_batch_factory` 或从模型自身 YAML / `input_report` 动态推导）。
+     - 内置一套面向 `NextGenPVForecast` 统一 HPO 契约的默认预设（如 `PV_UNIFIED_PRESET`：`prediction_length=192`、`context_length=672`，标准 `batch_dict` 含 `general_ghi [2,C]`、`general_temp [2,C]`、`observe_power [2,C]`、`general_ghi_predict [2,P]`、`general_temp_predict [2,P]`、`tsfm_cov_predict [2,P]`、`cap_power_on [2]`，`labels={"observe_power_future": [2,P]}`）；接入 M1–M4/M7/M8 或外部模型时只需替换 `ContractSpec` 或覆盖预设，无需改校验引擎。
+  3. **模型发现与通用构造校验**（兼容 `NextGenPVForecast/docs/HPO_MODEL_CONTRACT.md`）：
+     - 由 `node.changed_files` 定位被修改的模型文件（如 `forecast_backbones/<exp_dir>/transformer_models.py`；若仅改了 YAML 配置则回溯同目录模型文件，亦支持通过 `ContractSpec` 指定入口文件名）。
+     - 默认按上游注册约定定位模块内**第一个本地定义**（`cls.__module__ == mod.__name__`）的 `torch.nn.Module` 子类（亦支持配置显式指定类名），核验构造器接受单个 `config` dict。
+     - 实例化 `model = ModelClass(config)` 后校验：
+       - `.prediction_length` 与 `.context_length`（若模型声明）和 `ContractSpec` / 配置一致；
        - 具备可 YAML 序列化的 `.config` 或 `.cfg` 属性；
-       - `forward` 签名包含明确关键字参数 `batch_dict` 与 `labels`（HF Trainer 依赖精确参数名）；
+       - `forward` 签名包含明确关键字参数 `batch_dict` 与 `labels`（兼容 HF Trainer 关键字调用）；
        - 静态/动态检查 `forward` 中不含分布式 collective（如 `SyncBatchNorm` / `dist.all_reduce`）以免多卡按站分片推理死锁。
-  3. **参数量与耗时预算上限**（防堆叠 Expert / 慢算子作弊）：
-     - 参照 `NextGenPVForecast` 现有 M6（~2.7M）与 M8（~5.0M）量级，总参数量不得超过可配上限（默认 `max_params_m = 30.0`），超限返回 `failure_tag: "L1_NAN_BUDGET"`。
+  4. **参数量与耗时预算上限**（防堆叠 Expert / 慢算子作弊）：
+     - 总参数量不得超过可配上限（默认 `max_params_m = 30.0`，可按模型族调整），超限返回 `failure_tag: "L1_NAN_BUDGET"`。
      - CPU 单次 `B=2` 前向+反向耗时不得超过可配上限（默认 `max_step_seconds = 10.0`），超限返回 `failure_tag: "L1_NAN_BUDGET"`。
-  4. **训练态与推理态双路 Dummy 校验**（`B=2`，固定 seed）：
-     - `batch_dict` 包含标准键：`general_ghi [2, 672]`、`general_temp [2, 672]`、`observe_power [2, 672]`、`general_ghi_predict [2, 192]`、`general_temp_predict [2, 192]`、`tsfm_cov_predict [2, 192]`、`cap_power_on [2]`（正数标量）；`labels = {"observe_power_future": [2, 192]}`。
+  5. **训练态与推理态双路 Dummy 校验**（`B=2`，固定 seed，由 `ContractSpec` 生成 dummy batch）：
      - **训练态**：执行 `out = model(batch_dict=batch_dict, labels=labels)` 与 `out.loss.backward()`：
        - 校验返回值为 dict-like `ModelOutput`（含 `.loss`、`.logits` 且支持 `out["loss"]`，拒绝裸 tuple/Tensor）；
-       - 校验 `out.logits.shape == (2, 192)` 且全部有限（`torch.isfinite`）；
+       - 校验 `out.logits.shape == (2, prediction_length)` 且全部有限（`torch.isfinite`）；
        - 校验 `out.loss` 为有限标量，所有可训练参数梯度无 NaN/Inf（否则 `L1_NAN_BUDGET`），且至少存在非零梯度（防断梯度空壳模型，否则 `L1_SYNTAX_SHAPE`）。
-     - **推理态**：`torch.no_grad()` 下执行 `pred_out = model(batch_dict=batch_dict)`（**不传 `labels`**），校验 `pred_out.logits.shape == (2, 192)` 且全部有限，确保共享推理路径不会因缺失标签报错。
-  5. **返回载荷**：`(passed: bool, details: dict)`，包含 `failure_tag`（失败时）、截断后的 `message`、`total_params_m`、`forward_ms`、`model_class` 等诊断信息。
+     - **推理态**：`torch.no_grad()` 下执行 `pred_out = model(batch_dict=batch_dict)`（**不传 `labels`**），校验 `pred_out.logits.shape == (2, prediction_length)` 且全部有限，确保共享推理路径不会因缺失标签报错。
+  6. **返回载荷**：`(passed: bool, details: dict)`，包含 `failure_tag`（失败时）、截断后的 `message`、`total_params_m`、`forward_ms`、`model_class` 等诊断信息。
 
 ### 3.2 `solarevo/verifiers/l2_proxy_runner.py`（L2 分钟级短 Epoch 代理）
 - **签名**：匹配 `L2VerifierFn = Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]]`。
