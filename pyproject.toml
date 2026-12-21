@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "solarevo"
+description = "Lightweight auto-research harness for photovoltaic forecasting models"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = ["numpy", "openai", "pandas", "pyarrow", "PyYAML"]
+
+[project.optional-dependencies]
+# What the target repository's pipeline needs. Install the torch build that matches the machine's CUDA first.
+train = ["accelerate", "datasets", "torch", "transformers"]
+
+[project.scripts]
+solarevo = "solarevo.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["solarevo*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "solarevo.__version__" }

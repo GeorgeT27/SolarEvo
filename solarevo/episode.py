@@ -1,0 +1,421 @@
+"""Assemble and run episodes: workspace, baseline, verifiers, diagnosis, environment, trace.
+
+This is the programmatic side of ``solarevo run`` and ``solarevo batch``. Everything that needs a GPU, a
+network or a trained model is reached through ``Components``, so tests replace those parts only.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import logging
+import re
+import threading
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, get_args, get_type_hints
+
+from solarevo.runtime import SolarEvoEnv, TraceLogger
+from solarevo.runtime.llm_client import OpenAIChatClient
+from solarevo.runtime.prompts import SYSTEM_PROMPT
+from solarevo.runtime.runner import OpenAIRunner
+from solarevo.tools import ToolContext
+from solarevo.tools.context import L1VerifierFn, L2VerifierFn
+from solarevo.verifiers.l1_contract import make_l1_verifier
+from solarevo.verifiers.l2_proxy_runner import L2ProxyConfig, L2RunResult, make_l2_verifier, run_l2_proxy
+from solarevo.verifiers.workspace import BaselineCache, BaselineEntry, WorkspaceManager
+
+logger = logging.getLogger(__name__)
+
+PROMPT_VERSION = "sha256:" + hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
+
+
+class ConfigError(ValueError):
+    """The request itself is wrong; nothing was started."""
+
+
+class EpisodeCancelled(RuntimeError):
+    """The batch was interrupted, so this episode stopped before its next LLM call."""
+
+
+@dataclass(frozen=True)
+class EpisodeConfig:
+    """Settings of one episode; the keys of an episode YAML file. Relative paths start at the current directory.
+
+    There is deliberately no field for the API key, only for the name of the variable that holds it.
+    """
+
+    target_repo: str = ""
+    train_dir: str = ""
+    valid_dir: str = ""
+    model: str = ""
+    base_model: str = "m6"
+    station_id: str = "all"
+    split_group: str = "held_in"
+    episode_id: Optional[str] = None
+
+    base_url: Optional[str] = None
+    api_key_env: str = "OPENAI_API_KEY"
+    reasoning_field: Optional[str] = "reasoning_content"
+    request_params: Dict[str, Any] = field(default_factory=dict)  # temperature, max_tokens, ...
+
+    max_trials: int = 5
+    max_l1_retries: int = 3
+    max_turns: int = 60
+
+    epochs: float = 3.0
+    max_steps: Optional[int] = None  # of L2 training; takes precedence over epochs
+    seed: int = 42
+    device: str = "auto"
+    l2_timeout_s: float = 300.0
+    l2_overrides: Dict[str, Any] = field(default_factory=dict)  # L2ProxyConfig.overrides
+    cuda_visible_devices: Optional[str] = None
+
+    runs_root: str = "runs"
+    trace_out: Optional[str] = None  # default: <runs_root>/trace.jsonl
+    cache_dir: Optional[str] = None  # default: <runs_root>/baseline_cache
+    keep_mutable: bool = False
+
+    @classmethod
+    def from_mapping(cls, values: Mapping[str, Any], required: Sequence[str] = ("target_repo", "train_dir", "valid_dir", "model")) -> "EpisodeConfig":
+        """Check names and types. A key set to null takes its default, or None where None has a meaning."""
+        hints = get_type_hints(cls)
+        unknown = sorted(str(name) for name in values if name not in hints)
+        if "api_key" in unknown:
+            raise ConfigError("api_key must not be in a configuration; put it in an environment variable and name it in api_key_env")
+        if unknown:
+            raise ConfigError(f"Unknown settings: {', '.join(unknown)}")
+        checked = {}
+        for name, value in values.items():
+            optional = type(None) in get_args(hints[name])
+            if value is None and not optional:
+                continue
+            checked[name] = None if value is None else _cast(name, hints[name], value)
+        config = cls(**checked)
+        missing = [name for name in required if not getattr(config, name)]
+        if missing:
+            raise ConfigError(f"Missing settings: {', '.join(missing)}")
+        if (config.reasoning_field or "").lower() == "none":
+            config = dataclasses.replace(config, reasoning_field=None)
+        return config
+
+    def validate(self) -> None:
+        """Check paths and limits, so that a mistake is reported before hours of work."""
+        for name in ("target_repo", "train_dir", "valid_dir"):
+            if not Path(getattr(self, name)).exists():
+                raise ConfigError(f"{name} does not exist: {getattr(self, name)}")
+        for name in ("max_trials", "max_turns"):
+            if getattr(self, name) < 1:
+                raise ConfigError(f"{name} must be at least 1")
+        if self.max_l1_retries < 0:
+            raise ConfigError("max_l1_retries must not be negative")
+        try:
+            self.workspace_manager()
+            self.l2_config()
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
+
+    @property
+    def trace_path(self) -> Path:
+        return Path(self.trace_out or Path(self.runs_root, "trace.jsonl"))
+
+    def workspace_manager(self) -> WorkspaceManager:
+        return WorkspaceManager(self.target_repo, self.runs_root, self.base_model, keep_mutable=self.keep_mutable)
+
+    def l2_config(self) -> L2ProxyConfig:
+        return L2ProxyConfig(
+            train_dir=self.train_dir,
+            valid_dir=self.valid_dir,
+            base_model=self.base_model,
+            epochs=self.epochs,
+            max_steps=self.max_steps,
+            seed=self.seed,
+            device=self.device,
+            timeout_s=self.l2_timeout_s,
+            cuda_visible_devices=self.cuda_visible_devices,
+            overrides=self.l2_overrides,
+        )
+
+
+_PATHS = {"target_repo", "train_dir", "valid_dir", "runs_root", "trace_out", "cache_dir"}
+
+
+def _cast(name: str, hint: Any, value: Any) -> Any:
+    kinds = [kind for kind in (get_args(hint) if type(None) in get_args(hint) else (hint,)) if kind is not type(None)]
+    kind = kinds[0]
+    if kind is bool or getattr(kind, "__origin__", None) is dict:
+        expected = bool if kind is bool else Mapping
+        if not isinstance(value, expected):
+            raise ConfigError(f"{name} must be {'true or false' if kind is bool else 'a mapping'}, got {value!r}")
+        return value
+    if isinstance(value, (Mapping, list, bool)):
+        raise ConfigError(f"{name} must be a single value, got {value!r}")
+    if name in _PATHS:
+        return str(Path(str(value)).expanduser().absolute())
+    try:
+        converted = kind(value)
+    except ValueError:
+        converted = None
+    if converted is None or (kind is int and isinstance(value, float) and converted != value):
+        raise ConfigError(f"{name} must be of type {kind.__name__}, got {value!r}")
+    return converted
+
+
+def _make_client(config: EpisodeConfig, api_key: Optional[str]) -> OpenAIChatClient:
+    return OpenAIChatClient(
+        config.model, base_url=config.base_url, api_key=api_key, reasoning_field=config.reasoning_field, **config.request_params
+    )
+
+
+def _run_baseline(workspace: Path, config: L2ProxyConfig) -> L2RunResult:
+    return run_l2_proxy(workspace, config, "exp_0")
+
+
+def _probe_python() -> Dict[str, Any]:
+    from solarevo.check_env import probe_python
+
+    return probe_python()
+
+
+@dataclass(frozen=True)
+class Components:
+    """The parts of an episode that touch the network, run model code or train.
+
+    ``make_client`` returns an object with ``model`` and ``complete(messages, tools)``;
+    ``make_l2_verifier`` is called as ``f(l2_config, metrics, on_l2_complete=..., pre_run_check=...)``.
+    """
+
+    make_client: Callable[[EpisodeConfig, Optional[str]], Any] = _make_client
+    make_l1_verifier: Callable[[], L1VerifierFn] = make_l1_verifier
+    run_baseline: Callable[[Path, L2ProxyConfig], L2RunResult] = _run_baseline
+    make_l2_verifier: Callable[..., L2VerifierFn] = make_l2_verifier
+    probe_python: Callable[[], Dict[str, Any]] = _probe_python
+
+
+class _CancellableClient:
+    """Raises before the next request once ``stop`` is set, which ends the episode the usual way."""
+
+    def __init__(self, client: Any, stop: threading.Event) -> None:
+        self._client, self._stop = client, stop
+        self.model = client.model
+
+    def complete(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Dict[str, Any]:
+        if self._stop.is_set():
+            raise EpisodeCancelled("The batch was interrupted")
+        return self._client.complete(messages, tools)
+
+
+def run_episode(
+    config: EpisodeConfig,
+    components: Components = Components(),
+    *,
+    api_key: Optional[str] = None,
+    stop: Optional[threading.Event] = None,
+) -> Dict[str, Any]:
+    """Run one episode and return its summary.
+
+    The trace is written and the workspace removed in every case, also when this raises. The API key is
+    only handed to the client; the caller must keep it out of ``os.environ``, which child processes that
+    run model-written code inherit (see ``solarevo.cli``).
+    """
+    stop = stop or threading.Event()
+    client = _CancellableClient(components.make_client(config, api_key), stop)
+    trace = TraceLogger(config.trace_path, secrets=[api_key] if api_key else [])
+    manager = config.workspace_manager()
+    l2_config = config.l2_config()
+    diagnosis = _diagnosis_module()
+
+    with manager.session(config.episode_id) as workspace:
+        episode_id = workspace.parent.name
+        if stop.is_set():
+            raise EpisodeCancelled("The batch was interrupted")
+        baseline, cached = _baseline(config, l2_config, components, workspace, manager.mutable_rel, diagnosis)
+        logger.info("%s: baseline %s, starting the episode", episode_id, "from cache" if cached else "computed")
+
+        ctx = ToolContext(
+            workspace,
+            diagnoses={"exp_0": baseline.diagnosis} if baseline.diagnosis else {},
+            max_trials=config.max_trials,
+            max_l1_retries=config.max_l1_retries,
+            l1_verifier=components.make_l1_verifier(),
+        )
+        callback = diagnosis.make_l2_diagnosis_callback(ctx, covariates=config.valid_dir) if diagnosis else None
+        ctx.l2_verifier = components.make_l2_verifier(
+            l2_config, baseline.metrics, on_l2_complete=callback, pre_run_check=manager.verify_frozen
+        )
+        metadata = {
+            "episode_id": episode_id,
+            "station_id": config.station_id,
+            "split_group": config.split_group,
+            "prompt_version": PROMPT_VERSION,
+        }
+        env = SolarEvoEnv(ctx, metadata=metadata, max_steps=config.max_turns)
+        try:
+            record = OpenAIRunner(env, client, trace).run()
+        finally:
+            if config.keep_mutable:
+                # An episode that ends on its budget leaves the last experiment in place, not the best one.
+                restored, message = ctx.restore_snapshot(env.episode_record()["best_exp_id"])
+                if not restored:
+                    logger.warning("%s: the kept model code is not the best experiment: %s", episode_id, message)
+
+    nodes = [node for node in ctx.lineage.values() if node.parent_exp_id is not None]
+    best = ctx.lineage[record["best_exp_id"]]
+    summary = {
+        "episode_id": episode_id,
+        "best_exp_id": best.exp_id,
+        "delta_gain": 0.0 if best.parent_exp_id is None else best.delta_gain,
+        "termination_reason": record["termination_reason"],
+        "trials_used": ctx.used_trials,
+        # Every patch is a new experiment, so these count single L1 attempts.
+        "l1_checked": sum(node.l1_passed or node.failure_tag is not None for node in nodes),
+        "l1_passed": sum(node.l1_passed for node in nodes),
+        "baseline_cached": cached,
+        "trace_path": str(config.trace_path),
+    }
+    if config.keep_mutable:
+        summary["artifact_path"] = str(workspace.parent / "artifacts" / Path(manager.mutable_rel).name)
+    return {key: value for key, value in summary.items() if value is not None}
+
+
+def _diagnosis_module() -> Optional[ModuleType]:
+    """The diagnosis kernel, or None where numpy/pandas are missing: episodes then run without diagnoses."""
+    try:
+        from solarevo.diagnose import pv_diagnose
+    except ImportError as exc:
+        logger.warning("Running without diagnoses: %s", exc)
+        return None
+    return pv_diagnose
+
+
+def _baseline(
+    config: EpisodeConfig,
+    l2_config: L2ProxyConfig,
+    components: Components,
+    workspace: Path,
+    model_rel: str,
+    diagnosis: Optional[ModuleType],
+) -> Tuple[BaselineEntry, bool]:
+    """Scores and diagnosis of exp_0 from the cache, or from one proxy run. The flag tells which."""
+    computed = False
+
+    def compute() -> Tuple[Mapping[str, Optional[float]], Mapping[str, Any]]:
+        nonlocal computed
+        computed = True
+        logger.info("%s: no cached baseline, training exp_0 once", workspace.parent.name)
+        run = components.run_baseline(workspace, l2_config).raise_for_failure()
+        if diagnosis is None or run.pred_parquet_path is None:
+            return run.metrics, {}
+        return run.metrics, diagnosis.build_diagnosis(run.pred_parquet_path, metrics=run.metrics, covariates=config.valid_dir)
+
+    cache = BaselineCache(config.cache_dir or Path(config.runs_root, "baseline_cache"))
+    code = [workspace / "pipelines", workspace / "interfaces"]
+    if diagnosis is not None:
+        code.append(Path(diagnosis.__file__).parent)  # a changed diagnosis must not be served from the cache
+    fingerprint = cache.fingerprint(
+        station_id=config.station_id,
+        split=config.split_group,
+        data_files={"train": [config.train_dir], "valid": [config.valid_dir]},
+        proxy_config=l2_config.score_settings(),
+        model_dir=workspace / model_rel,
+        extra_code_dirs=code,
+    )
+    entry = cache.get_or_compute(fingerprint, compute)
+    return entry, not computed
+
+
+# -- batch -----------------------------------------------------------------------------------------
+
+
+class _GpuPool:
+    """Hands out the least busy GPU, in turn among equally busy ones."""
+
+    def __init__(self, gpus: Sequence[str]) -> None:
+        self._load = dict.fromkeys(gpus, 0)
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def lease(self) -> Iterator[Optional[str]]:
+        if not self._load:
+            yield None
+            return
+        with self._lock:
+            gpu = min(self._load, key=self._load.__getitem__)
+            self._load[gpu] = self._load.pop(gpu) + 1  # to the end, so that ties go round
+        try:
+            yield gpu
+        finally:
+            with self._lock:
+                self._load[gpu] -= 1
+
+
+def run_batch(
+    configs: Sequence[EpisodeConfig],
+    components: Components = Components(),
+    *,
+    workers: int = 1,
+    gpus: Sequence[str] = (),
+    api_keys: Mapping[str, str] = {},
+    on_result: Callable[[Dict[str, Any]], None] = lambda result: None,
+) -> Dict[str, Any]:
+    """Run episodes in ``workers`` threads and return totals. A failed episode does not stop the others.
+
+    Threads suffice: training and model code run in child processes, the rest mostly waits for the LLM.
+    ``on_result`` gets each summary, or ``{"error": ...}``, in this thread as episodes finish. If this
+    thread is interrupted, running episodes stop at their next LLM call, log their trace and clean up.
+    """
+    pool, stop = _GpuPool(gpus), threading.Event()
+    results: List[Dict[str, Any]] = []
+
+    def work(config: EpisodeConfig) -> Dict[str, Any]:
+        with pool.lease() as gpu:
+            if gpu is not None:
+                config = dataclasses.replace(config, cuda_visible_devices=gpu)
+            try:
+                return run_episode(config, components, api_key=api_keys.get(config.api_key_env), stop=stop)
+            except Exception as exc:
+                logger.debug("Episode failed", exc_info=True)
+                failed = {"episode_id": config.episode_id, "station_id": config.station_id, "error": f"{type(exc).__name__}: {exc}"}
+                return {key: value for key, value in failed.items() if value is not None}
+
+    executor = ThreadPoolExecutor(workers, thread_name_prefix="episode")
+    try:
+        pending = {executor.submit(work, config) for config in configs}
+        while pending:
+            # The timeout lets this thread notice a signal that the system delivered to another one.
+            done, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            for future in done:
+                results.append(future.result())
+                on_result(results[-1])
+    except BaseException:
+        stop.set()
+        logger.warning("Stopping: running episodes finish their current step, then log and clean up")
+        raise
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
+    return _totals(configs, results)
+
+
+def _totals(configs: Sequence[EpisodeConfig], results: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    finished = [result for result in results if "error" not in result]
+    checked = sum(result["l1_checked"] for result in finished)
+    gains = [result["delta_gain"] for result in finished if "delta_gain" in result]
+    totals = {
+        "episodes": len(results),
+        "succeeded": len(finished),
+        "failed": len(results) - len(finished),
+        "l1_pass_rate": round(sum(result["l1_passed"] for result in finished) / checked, 4) if checked else None,
+        "mean_delta_gain": round(sum(gains) / len(gains), 6) if gains else None,
+        "trace_paths": sorted({str(config.trace_path) for config in configs}),
+    }
+    return {key: value for key, value in totals.items() if value is not None}
+
+
+def parse_gpus(text: str) -> List[str]:
+    gpus = [part.strip() for part in text.split(",") if part.strip()]
+    if not gpus or not all(re.fullmatch(r"[\w-]+", gpu) for gpu in gpus):  # indices or GPU-/MIG- identifiers
+        raise ConfigError(f"--gpus must be a comma-separated list such as 0,1, got {text!r}")
+    return gpus

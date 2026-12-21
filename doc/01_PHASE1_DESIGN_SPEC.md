@@ -30,13 +30,16 @@ SolarEvo/
 │   │   ├── runner.py            # OpenAIRunner：用客户端驱动 SolarEvoEnv
 │   │   ├── trace_logger.py      # 分段 trace.jsonl 落盘
 │   │   └── sft_export.py        # trace.jsonl → Qwen apply_chat_template 样本
-│   └── cli.py                   # [待实现] 统一终端入口 (solarevo run / batch / check-env / export-sft)
-├── pyproject.toml               # [待实现] 极简打包配置，注册 solarevo CLI 入口
+│   ├── episode.py               # [已完成] EpisodeConfig + run_episode / run_batch 编排（外部依赖经 Components 注入）
+│   ├── check_env.py             # [已完成] 新机器自检
+│   └── cli.py                   # [已完成] 统一终端入口 (solarevo run / batch / check-env / export-sft)
+├── pyproject.toml               # [已完成] 极简打包配置，注册 solarevo CLI 入口
 └── tests/
     ├── test_atomic_tools.py     # [已完成] 5 原子工具
     ├── test_runtime_messages.py # [已完成] 归一化
     ├── test_runtime_env.py      # [已完成] 纯 Python 状态机
     ├── test_runtime_runner_and_export.py  # [已完成] OpenAI 驱动、落盘与 SFT 导出
+    ├── test_cli.py              # [已完成] CLI 端到端（假 LLM / L1 / L2，离线）
     ├── test_pv_diagnose.py      # [已完成] 诊断核、section 下钻、首轮 prompt、L2 回调
     ├── test_verifiers_*.py      # [已完成] 工作区 / 基线缓存、L1、L2
     └── test_verifiers_integration.py      # [已完成] 真实 M6 端到端（SOLAREVO_SMOKE=1 启用）
@@ -240,3 +243,12 @@ SolarEvo/
 **安全与工程护栏**：
 - API Key 仅从环境变量读取（支持 `--api-key-env`，默认 `OPENAI_API_KEY`），**严禁**明文写入日志、`trace.jsonl` 或落盘配置；
 - CLI 层与各底层模块保持松耦合，便于单测使用 fake client / fake verifier 进行端到端编排测试（无需真实 GPU 或外网 LLM）。
+
+**实现约定**：
+- `cli.py` 只解析参数和打印；配置字段见 `solarevo/episode.py::EpisodeConfig`（YAML 键与之同名，未知键报错，`api_key` 键拒绝）。优先级：命令行 > episode > manifest 的 `defaults`。命令行给 `--epochs` 时会清掉文件里的 `max_steps`，否则后者会静默生效。
+- 任务清单为列表，或 `{defaults: {...}, episodes: [...]}`；启动前校验全部条目。
+- 退出码：0 成功，1 有 Episode / 检查失败，2 用法或配置错误，128+n 被信号中止。stdout 每行一个 JSON，进度与错误走 stderr。
+- 命令执行期间密钥从 `os.environ` 移除：L1/L2 子进程运行模型写的代码并继承环境，其报错会进轨迹。`TraceLogger` 和终端输出另做一次脱敏（8 字符以下的占位密钥不处理）。
+- `batch` 使用线程（训练在子进程中），GPU 分给当前最空闲的一张，同样空闲时轮转；`TraceLogger.write` 用 `flock`，同机多进程也可共用一个文件。
+- 基线训练失败发生在 Episode 开始之前，此时没有轨迹可写，只报错并清理工作区。
+- `--keep-mutable` 保留的是最佳实验的代码（清理前先恢复其快照）。
