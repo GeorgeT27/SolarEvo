@@ -290,6 +290,12 @@ def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None)
         else:
             node.failure_tag = None
 
+        # A single board that got worse behind a positive weighted gain must stay visible.
+        guard = {
+            key: l2_info[key]
+            for key in ("regression_guard_triggered", "regressed_boards", "lost_metrics")
+            if l2_info.get(key)
+        }
         return ToolResponse(
             ok=True,
             result={
@@ -300,6 +306,7 @@ def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None)
                 "significant_gain": significant,
                 "significance_threshold": ctx.significance_delta,
                 "failure_tag": node.failure_tag,
+                **guard,
             },
             trajectory_budget=ctx.budget(),
         )
