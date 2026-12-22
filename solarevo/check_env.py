@@ -16,7 +16,7 @@ from solarevo.tools import OPENAI_TOOL_SCHEMAS
 from solarevo.tools.context import ExperimentNode
 from solarevo.verifiers.workspace import WorkspaceManager
 
-PACKAGES = ("numpy", "pandas", "pyarrow", "yaml", "torch", "transformers", "accelerate", "datasets")
+PACKAGES = ("numpy", "pandas", "pyarrow", "yaml", "torch", "transformers", "accelerate", "datasets", "einops")
 REQUIRED_FILES = ("pipelines/training.py", "pipelines/evaluation_metrics.py")
 MODEL_FILES = ("transformer_models.py", "config/configs.yaml")
 

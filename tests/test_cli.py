@@ -28,6 +28,7 @@ from unittest import mock
 
 from runtime_fixtures import MODEL_REL, act, call, finish, patch, verify
 
+from solarevo.check_env import PACKAGES
 from solarevo.cli import main
 from solarevo.episode import Components, ConfigError, EpisodeConfig
 from solarevo.runtime import TraceLogger
@@ -690,6 +691,10 @@ class TestExportAndPackaging(CliCase):
     def test_pyproject(self) -> None:
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(project["project"]["scripts"], {"solarevo": "solarevo.cli:main"})
+        # What check-env demands is what `pip install .[train]` provides; einops is imported by the target's m6.
+        declared = {*project["project"]["dependencies"], *project["project"]["optional-dependencies"]["train"]}
+        self.assertLessEqual({"PyYAML" if name == "yaml" else name for name in PACKAGES}, declared)
+        self.assertIn("einops", PACKAGES)
 
     def test_config_fields_match_the_options(self) -> None:
         names = {field.name for field in dataclasses.fields(EpisodeConfig)}

@@ -1,0 +1,30 @@
+# 多站并发批跑清单：solarevo batch --manifest configs/batch_example.yaml --workers 2 --gpus 0,1
+# episodes 中的键覆盖 defaults；episode_id 不能重复。
+# 相对路径以执行 solarevo 时的当前目录为准（请在 SolarEvo 仓库根目录运行），与本文件位置无关。
+# Linux 区分大小写：target_repo 须与本机 checkout 目录名一致，也可用 --target-repo 覆盖。
+# API Key 只写环境变量名（api_key_env），不要写入明文。
+defaults:
+  target_repo: ../NextGenPVForecast
+  base_model: m6
+  split_group: held_in
+  model: deepseek-v4.1-flash
+  base_url: https://your-deepseek-endpoint/v1
+  api_key_env: DEEPSEEK_API_KEY
+  reasoning_field: reasoning_content
+  max_trials: 5
+  epochs: 3.0
+  noise_seeds: 3
+  policy: dual_track
+  paper_outcomes: write
+  runs_root: runs/batch_held_in
+  keep_mutable: true
+
+episodes:
+  - episode_id: ep_station_01
+    station_id: station_01
+    train_dir: /path/to/pv_data/station_01/train
+    valid_dir: /path/to/pv_data/station_01/valid
+  - episode_id: ep_station_02
+    station_id: station_02
+    train_dir: /path/to/pv_data/station_02/train
+    valid_dir: /path/to/pv_data/station_02/valid

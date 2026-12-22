@@ -1,0 +1,40 @@
+# Step A: 弱模型快速端到端通车配置（请按本机实际数据路径与弱模型服务替换占位项）
+# 相对路径以执行 solarevo 时的当前目录为准（请在 SolarEvo 仓库根目录运行），与本文件位置无关。
+# Linux 区分大小写：target_repo 须与本机 checkout 目录名一致，也可用 --target-repo 覆盖。
+# API Key 只写环境变量名（api_key_env），不要写入明文。
+target_repo: ../NextGenPVForecast
+base_model: m6
+train_dir: /path/to/pv_data/train
+valid_dir: /path/to/pv_data/valid
+station_id: smoke_station_01
+split_group: held_in
+
+# 弱模型 OpenAI 兼容接口（可按实际模型改 reasoning_field: none | reasoning | reasoning_content）
+model: weak-model-name
+base_url: http://localhost:8000/v1
+api_key_env: OPENAI_API_KEY
+reasoning_field: none
+request_params:
+  temperature: 0.2
+  max_tokens: 2048
+
+# 极短预算：快速走完多轮折叠、L1/L2 与回滚/交卷
+max_trials: 2
+max_l1_retries: 2
+max_turns: 25
+policy: dual_track
+enable_sensitivity_probe: true
+noise_seeds: 1
+significance_delta: 0.002
+
+# 极短 L2 代理（注意：若模板内 warmup_steps >= max_steps 会被上游拒绝，需在 l2_overrides 覆盖）
+max_steps: 20
+seed: 42
+device: auto
+l2_timeout_s: 300.0
+l2_overrides:
+  train:
+    warmup_steps: 0
+
+runs_root: runs/smoke_weak
+keep_mutable: true
