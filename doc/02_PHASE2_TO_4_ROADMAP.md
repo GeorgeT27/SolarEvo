@@ -44,7 +44,13 @@
   - 并发采样 $G=8$ 条轨迹（限 $K=5$ 轮 Trial，温度 `T=1.0`，KL 系数 $\beta \in [0.01, 0.04]$）；
   - **DAPO**：Dynamic Sampling 跳过全 0/零方差组，非对称裁剪 $\varepsilon_{\text{low}}=0.20, \varepsilon_{\text{high}}=0.28$；
   - **ReSum-GRPO 分段优势广播**：将整条轨迹组内相对优势 $\hat{A}_i$ 广播至各折叠 Trial 分段，观测 token 严格 `loss_mask=0`；
-  - **复合可验证奖励**：
+  - **复合可验证奖励（含防“偷懒调参”的机理—调参解耦与凸成本项）**：
     $$R(\tau) = \mathbb{I}_{\text{exec}}(\tau) \cdot \big(w_1 R_{\text{gain}}(\tau) + w_2 R_{\text{align}}(\tau) - w_3 R_{\text{cost}}(\tau)\big) - \lambda_{\text{fail}}\big(1 - \mathbb{I}_{\text{exec}}(\tau)\big)$$
-    其中 $R_{\text{gain}}$ 对南网/ODS 四榜加权相对提升引入显著性死区 $\delta$ 过滤种子噪声。
+    1. **机理—调参解耦增益 $R_{\text{gain}}(\tau)$**：以两阶段多种子（3-Seed）确认后的 4 榜加权相对增益区分“机理/架构改写净增益 $\Delta_{\text{arch}}$”与“按需轻量 HPO 额外增益 $\Delta_{\text{hpo}}$”，通过分段折扣系数 $\gamma(\Delta_{\text{arch}})$ 鼓励“先靠机理提上限、再靠 HPO 榨精度”，抑制不改架构只靠调参刷分：
+       $$R_{\text{gain}}(\tau) = \operatorname{clip}\!\left(\frac{\Delta_{\text{arch}}}{\delta}, -1, R_{\max}\right) + \gamma(\Delta_{\text{arch}}) \cdot \operatorname{clip}\!\left(\frac{\Delta_{\text{hpo}}}{\delta}, 0, R_{\text{hpo\_cap}}\right)$$
+       其中：
+       $$\gamma(\Delta_{\text{arch}}) = \begin{cases} \gamma_{\text{high}} \approx 0.65, & \Delta_{\text{arch}} > \delta \quad \text{（机理已获显著提升，HPO 作为有效精修给予较高折扣回报）} \\ \gamma_{\text{low}} \approx 0.20, & \Delta_{\text{arch}} \le \delta \quad \text{（无机理突破而纯靠调参，大幅压低边际回报）} \end{cases}$$
+    2. **凸递增重复 HPO 成本 $R_{\text{cost}}(\tau)$**：对重复调用 HPO 施加指数递增惩罚（$\rho \approx 1.5 > 1$），既不写死全局只能调 1 次（保留回溯后为强新分支调优的自由度），又让无脑刷调参在期望收益上严格劣于机理创新：
+       $$R_{\text{cost}}(\tau) = c_{\text{L2}} \cdot N_{\text{L2}} + c_{\text{hpo}} \cdot \sum_{j=1}^{N_{\text{HPO}}} \rho^{j-1} + c_{\text{param}} \cdot \max\!\left(0, \frac{N_{\text{param}}}{N_{\text{base}}} - 1\right)$$
+       其中 $N_{\text{L2}}, N_{\text{HPO}}$ 分别为轨迹中常规 L2 与轻量 HPO 的调用次数，所有计算输入字段（$\Delta_{\text{arch}}, \Delta_{\text{hpo}}, N_{\text{L2}}, N_{\text{HPO}}$, 多种子得分）在 Stage 1 即随 `trace.jsonl` 自动记录。
 - **验收标准**：在冻结 OOD 光伏电站上，验证单卡轻量部署的 `Qwen3-8B + SolarEvo` 在 $K=5$ 轮内效率逼近家内 `DeepSeek V4.1`、推理成本降 10×+、高速运转零卡顿。

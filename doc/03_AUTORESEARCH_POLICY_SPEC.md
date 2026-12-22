@@ -1,6 +1,6 @@
 # Auto-Research 策略层、双轨探索与离线文献卡片设计规范
 
-> **状态：已实现。** 与初稿不同之处（经讨论确认）：增益按边际值计算、死区由多种子实测、归因改用“可消除误差上限”、文献库改为人工准备的卡片（不做 Crawler 与引文图）、剥离时丢弃引用了外挂的样本。
+> **状态**：Section 1–6 已实现（含 v2 离线 PaSa 检索与 `paper_outcomes.jsonl` 战绩账本）；**Section 7（按需轻量 HPO + 两阶段多种子验真 + 奖励遥测字段）已定稿，待 Stage 1 增量实现**。与初稿相比的关键校准：增益按边际值计算、死区由多种子实测、归因采用“可消除误差上限”、离线 PaSa 采用“有网造库 + 断网本地 2 跳引文图”解耦架构、剥离时丢弃引用外挂的样本。
 
 本文档定义 `SolarEvo` 上层 **Auto-Research 策略体系**、**零重训数字化靶点定位**、**双轨切换机制**以及 **离线文献卡片（供 `DeepSeek-V4.1-flash` 产出黄金轨迹，经 Experience Stripping 蒸馏微调 `Qwen 7B / 8B / 27B`）**。
 
@@ -143,3 +143,41 @@ solarevo/
   - 论文 `MethodDigest`（以及 Phase 3 SGPO Skill）统一放在 prompt 的 `<external_hints>` 隔离块中，每段轨迹独立记录 `external_hints_meta`（含命中论文 ID、来源跳数与检索分数）；
   - `solarevo export-sft` 默认剥离 `<external_hints>` 块并启用引用泄漏检测（`--hint-leaks`），确保 `Qwen 7B / 8B / 27B` 吃进的是 `DeepSeek-V4.1-flash` 内化后的高质量 `reasoning`、工具调用与对齐的 `loss_mask`，迁至南网单卡断网环境零外挂高速运转。
   - **实测战绩回写**：Episode 结束或每次 L2 结算后，可选将对应论文的 `delta_gain` 与胜出补丁摘要原子追加写入 `paper_outcomes.jsonl`，反哺后续 Selector 排序与 Phase 3 SGPO。
+
+---
+
+## 7. 按需轻量 HPO、两阶段多种子验真与防“偷懒调参”遥测（定稿 · Stage 1 增量）
+
+### 7.1 设计动机与边界原则
+1. **为什么不能每轮跑 HPO，也不能全局锁死 1 次**：
+   - `NextGenPVForecast` 冻结管线自带 TPE HPO，但每轮都跑全量 HPO 会令单 Episode 耗时膨胀数倍；
+   - 反过来，如果硬性规定“整条 Episode 全局最多调用 1 次 HPO”或“禁止对基线 `exp_0` 调参”，一旦智能体前期调优后回溯并发现了真正有效的强架构分支，就会丧失对其调参释放潜力的机会。
+2. **核心解法：节点级防刷（Per-Node Unlock）+ 窄空间轻量 TPE + 多种子分级验真 + 软硬协同奖励**。
+
+### 7.2 两阶段多种子验真（1-Seed 快筛 → 3-Seed 确认）
+常规改模探索不跑全量 HPO，但必须用多种子拦截“单种子撞大运”：
+- **阶段 1（1-Seed 快筛）**：每次 L2 默认只跑 1 个固定种子（如 `seed=42`），以最低算力淘汰无效或跌点改动；
+- **阶段 2（自动 3-Seed 确认）**：仅当候选实验在单种子快筛中同时满足：
+  1. 相对当前最优（或基线）取得显著正增益（$\Delta_{\text{gain}} > \delta$）；
+  2. 未触发单榜防退化护栏；
+  `l2_proxy_runner` 自动追加运行 2 个固定确认种子（例如 `seed=43, 44`，与基线 `noise_seeds=3` 同口径），输出 `seed_scores`、`seed_mean`、`seed_std` 与 `confirmed_multi_seed=True`；
+- **权威判定**：节点最终得分与 `best_exp_id` 晋升以 3 种子均值为准。若确认后均值跌回显著性死区 $\delta$ 内或触发退化护栏，则不更新全局最优，并在 `Lineage Table` 中显式标注 `unconfirmed_noise`。
+
+### 7.3 按需轻量 HPO 动作与节点级解锁（不膨胀工具集）
+- **工具复用（保持 5 原子工具数不变）**：扩展 `verify_and_run` 的 `mode` 支持可选的 `l2_hpo`（或受控配置字段 `hpo_space`），复用既有沙盒隔离、白名单与完整性校验，零破坏现有工具契约；
+- **有界窄搜索空间**：单次 `l2_hpo` 严控算力边界——最多只允许搜索 `<= 3` 个超参（从当前模型 `config` 字典或新模块暴露的默认值中选择，如学习率、权重衰减、MoE 门控温度/损失系数），采样预算 `n_trials = 4~6`（通过 YAML 配置标定），直接调用冻结的 `NextGenPVForecast` TPE HPO，并将胜出超参写回当前节点的配置快照；
+- **节点级解锁（Per-Node Anti-Spam，替代全局 1 次死锁）**：
+  - `Target ROI Ledger` 按实验节点 `exp_k` 维护 `hpo_done` 标记；
+  - 同一架构节点做过一次轻量 HPO 后自动标记 `hpo_done`，防止模型在同一节点上反复空刷调参；
+  - 一旦通过 `apply_patch` 创建新架构节点（或回溯到其他尚未调优的强分支），新节点自动解锁按需 HPO；
+- **软策略引导（写入 `policy_prompts.py`）**：
+  - 优先对“已通过机理/结构改写并取得显著正增益”的强分支按需使用 `l2_hpo` 进一步释放潜力；
+  - 在尚未进行机理改写前，仅当诊断明确指向训练/优化超参瓶颈（如过拟合间隙大、明显欠收敛）时才审慎调参；禁止连续多轮仅做调参而回避机理探索。
+
+### 7.4 防“偷懒调参”奖励遥测（Stage 1 预埋字段，Phase 4 直接消费）
+为了防止 Phase 4 GRPO 中小模型走捷径（因调参低风险、易出正收益而沦为“无脑调参机”），Stage 1 运行期须在 `trace.jsonl` 与 Episode 汇总中如实记录以下确定性遥测字段（完整复合奖励公式见 [02_PHASE2_TO_4_ROADMAP.md](02_PHASE2_TO_4_ROADMAP.md#L41-L65)）：
+- `trial_kind`：`arch`（机理/结构补丁）或 `hpo`（纯轻量超参搜索）；
+- `delta_arch`：全轨迹中机理/结构改写节点贡献的有效最佳净增益（以多种子确认值为准）；
+- `delta_hpo`：全轨迹中轻量 HPO 在最佳机理节点之上贡献的额外净增益；
+- `n_l2_runs`、`n_hpo_runs`、`hpo_trials_total`：L2 与 HPO 的真实调用次数与试验总数（用于计算凸递增成本）；
+- `seed_scores`、`seed_mean`、`seed_std`、`confirmed_multi_seed`：两阶段多种子验真原始记录。
