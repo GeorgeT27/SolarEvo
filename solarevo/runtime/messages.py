@@ -63,13 +63,17 @@ def split_reasoning(text: str) -> Tuple[str, str]:
 
 
 def parse_tool_arguments(arguments: Any) -> Optional[Dict[str, Any]]:
-    """Return tool arguments as a dict, or None if they are not a JSON object."""
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments)
-        except json.JSONDecodeError:
+    """Return tool arguments as a dict, or None if they are not a JSON object that can be stored as UTF-8."""
+    try:
+        if isinstance(arguments, str):
+            arguments = json.loads(arguments)  # ValueError also for integers of thousands of digits
+        if not isinstance(arguments, dict):
             return None
-    return arguments if isinstance(arguments, dict) else None
+        # Half of an escaped emoji parses, but can be written neither to a file nor to the trace.
+        json.dumps(arguments, ensure_ascii=False).encode("utf-8")
+    except (ValueError, RecursionError):
+        return None
+    return arguments
 
 
 def normalize_assistant_message(message: Any, *, call_id_prefix: str = "call") -> Dict[str, Any]:
@@ -77,8 +81,8 @@ def normalize_assistant_message(message: Any, *, call_id_prefix: str = "call") -
 
     Idempotent, so the runner and the environment may both apply it.
     """
-    text = _get(message, "content") or ""
-    explicit = (_get(message, "reasoning_content") or _get(message, "reasoning") or "").strip()
+    text = _encodable(_get(message, "content") or "")
+    explicit = _encodable(_get(message, "reasoning_content") or _get(message, "reasoning") or "").strip()
     if explicit:
         reasoning, content = explicit, _LEADING_THINK_BLOCK.sub("", text, count=1) if _OPEN_TAG.match(text) else text
     else:
@@ -113,8 +117,13 @@ def _normalize_tool_call(tool_call: Any, fallback_id: str) -> Dict[str, Any]:
     return {
         "id": _get(tool_call, "id") or fallback_id,
         "type": "function",
-        "function": {"name": _get(function, "name") or "", "arguments": arguments},
+        "function": {"name": _encodable(_get(function, "name") or ""), "arguments": _encodable(arguments)},
     }
+
+
+def _encodable(text: str) -> str:
+    """Replace lone surrogates: one of them would make the whole episode impossible to write."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
 def _strip_native_markup(text: str) -> str:

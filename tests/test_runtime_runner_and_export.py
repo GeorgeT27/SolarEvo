@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
-from runtime_fixtures import call, finish, make_context, patch, verify
+from runtime_fixtures import finish, make_context, patch, verify
 
 from solarevo.runtime import SolarEvoEnv, TraceLogger
 from solarevo.runtime.llm_client import OpenAIChatClient, to_wire_messages

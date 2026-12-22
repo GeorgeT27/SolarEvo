@@ -31,6 +31,11 @@ class ExternalHints:
     meta: Dict[str, Any] = field(default_factory=dict)
 
 
+def neutralize_markers(text: str) -> str:
+    """For text around the block, e.g. a hypothesis that quotes the tag; ``find_leaks`` still recognizes it."""
+    return re.sub(r"</?external_hints>", "external_hints", text)
+
+
 def wrap_block(text: str) -> str:
     text = re.sub(r"</?external_hints>", "", text)
     return f"{_OPEN}\n{_NOTICE}\n\n{text.strip()}\n{_CLOSE}"

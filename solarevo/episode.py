@@ -195,7 +195,7 @@ def _cast(name: str, hint: Any, value: Any) -> Any:
         return str(Path(str(value)).expanduser().absolute())
     try:
         converted = kind(value)
-    except ValueError:
+    except (ValueError, OverflowError):  # int(inf)
         converted = None
     if converted is None or (kind is int and isinstance(value, float) and converted != value):
         raise ConfigError(f"{name} must be of type {kind.__name__}, got {value!r}")
@@ -408,6 +408,9 @@ def _baseline(
         extra_code_dirs=code,
     )
     entry = cache.get_or_compute(fingerprint, compute)
+    if config.enable_sensitivity_probe and not computed and "probe" not in entry.extras:
+        logger.warning("%s: the cached baseline has no sensitivity probe, because it failed back then; delete %s to try again",
+                       workspace.parent.name, cache.cache_dir / f"{fingerprint}.json")
     if config.significance_delta is not None:
         noise = {**entry.extras["noise"], "gain": config.significance_delta}
         entry = dataclasses.replace(entry, extras={**entry.extras, "noise": noise})

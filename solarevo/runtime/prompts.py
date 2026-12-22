@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from solarevo.tools import ExperimentNode, TrajectoryBudget
 from solarevo.tools.protocol import diagnosis_sections
 
-from .external_hints import ExternalHints, wrap_block
+from .external_hints import ExternalHints, neutralize_markers, wrap_block
 from .messages import compact_json
 
 # Deliberately says nothing about <think> tags: reasoning markup is model-specific and
@@ -87,13 +87,14 @@ def render_user_prompt(
     header = EXTENDED_LINEAGE_HEADER if context.extended_lineage else LINEAGE_HEADER
     parts.append("Lineage table:\n" + "\n".join([header, *lineage_rows]))
     parts.extend(context.notes)
+    parts = [neutralize_markers(part) for part in parts]
     if context.external_hints:
         parts.append(wrap_block(context.external_hints.text))
     parts.append(
         f"Workspace is at {current_exp_id}. Trials remaining: {budget.remaining_trials}/{budget.max_trials}."
     )
     if restore_note:
-        parts.append(restore_note)
+        parts.append(neutralize_markers(restore_note))
     if budget.remaining_trials == 0:
         parts.append("The trial budget is used up. Call rollback_or_finish(mode='finish') with the best exp_id now.")
     return "\n\n".join(parts)

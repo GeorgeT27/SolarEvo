@@ -407,6 +407,13 @@ class TestPolicy(CliCase):
         self.assertNotIn("unused_input", self.prompts()[1])
         self.assertEqual(self.world.probe.call_count, 1)
 
+    def test_a_cached_baseline_without_its_probe_is_reported(self) -> None:
+        self.world.probe = mock.Mock(side_effect=RuntimeError("no checkpoint"))
+        self.assertNotIn("cached baseline has no", self.run_cli("--enable-sensitivity-probe")[2])
+        with self.assertLogs("solarevo.episode", "WARNING") as logs:
+            self.assertEqual(self.run_cli("--enable-sensitivity-probe")[0], 0)
+        self.assertRegex("\n".join(logs.output), r"cached baseline has no sensitivity probe.*[0-9a-f]{64}\.json")
+
     def test_a_failed_probe_does_not_stop_the_episode(self) -> None:
         self.world.probe = mock.Mock(side_effect=RuntimeError("no checkpoint"))
         code, _, err = self.run_cli("--enable-sensitivity-probe")

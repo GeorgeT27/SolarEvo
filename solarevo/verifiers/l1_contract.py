@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -155,9 +156,17 @@ def locate_model_dir(workspace: Path, node: ExperimentNode, spec: ContractSpec) 
     return name
 
 
+_SECRET_NAME = re.compile(r"(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:_|$)", re.IGNORECASE)
+
+
+def environment_without_secrets() -> Dict[str, str]:
+    """For child processes that run model-written code, whose output reaches the trace. Judged by the names."""
+    return {name: value for name, value in os.environ.items() if not _SECRET_NAME.search(name)}
+
+
 def _child_environment() -> Dict[str, str]:
     return {
-        **os.environ,
+        **environment_without_secrets(),
         "CUDA_VISIBLE_DEVICES": "",
         "OMP_NUM_THREADS": "1",
         "MKL_NUM_THREADS": "1",

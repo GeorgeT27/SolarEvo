@@ -192,7 +192,8 @@ def apply_patch(
         parent_exp_id=parent_id,
         action_type=action_type,
         hypothesis=hypothesis.strip(),
-        changed_files=[file_path],
+        # Not as typed: checks and snapshots know neither stray blanks nor the alias forecast_backbones/<base>.
+        changed_files=[resolved.relative_to(ctx.workspace_root).as_posix()],
         diff_summary=diff_summary,
         l1_passed=False,
         target_region=target_region,
@@ -241,7 +242,15 @@ def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None)
     node = ctx.lineage[target_id]
 
     if mode == "l1":
-        if ctx.l1_retries_used >= ctx.max_l1_retries:
+        if target_id != ctx.current_exp_id:
+            # The check runs on the files in the workspace, so its result would be recorded for the wrong code.
+            return _fail(
+                ctx,
+                "STALE_WORKSPACE",
+                f"The workspace holds {ctx.current_exp_id}, not {target_id}. "
+                f"Run rollback_or_finish(mode='rollback', target_exp_id='{target_id}') first.",
+            )
+        if ctx.l1_retries_used >= max(1, ctx.max_l1_retries):  # without retries there is still the first check
             node.failure_tag = FailureTag.BUDGET_EXHAUSTED.value
             return _fail(
                 ctx,

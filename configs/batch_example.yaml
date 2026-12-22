@@ -1,5 +1,6 @@
 # 多站并发批跑清单：solarevo batch --manifest configs/batch_example.yaml --workers 2 --gpus 0,1
-# episodes 中的键覆盖 defaults；episode_id 不能重复。
+# episodes 中的键覆盖 defaults；episode_id 不能重复；
+# 重跑同一清单前请更换 episode_id 或 runs_root，已存在的 episode 目录不会被覆盖。
 # 相对路径以执行 solarevo 时的当前目录为准（请在 SolarEvo 仓库根目录运行），与本文件位置无关。
 # Linux 区分大小写：target_repo 须与本机 checkout 目录名一致，也可用 --target-repo 覆盖。
 # API Key 只写环境变量名（api_key_env），不要写入明文。

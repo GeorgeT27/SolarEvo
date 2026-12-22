@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from solarevo.tools.context import ExperimentNode, L2VerifierFn
 from solarevo.tools.protocol import FailureTag, truncate_traceback
+from solarevo.verifiers.l1_contract import environment_without_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +203,7 @@ def _experiment(config: L2ProxyConfig, workspace: Path, output_root: Path) -> Di
 
 
 def _child_env(config: L2ProxyConfig, output_root: Path, run_dir: Path) -> Dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if key not in DISTRIBUTED_ENV}
+    env = {key: value for key, value in environment_without_secrets().items() if key not in DISTRIBUTED_ENV}
     # Model code run at L1 could have planted a forged __pycache__ entry for a frozen module, and a quick
     # patch can leave a stale one. An empty prefix makes Python ignore every __pycache__ in the workspace.
     bytecode = run_dir / "pycache"
