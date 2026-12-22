@@ -195,6 +195,11 @@ class SolarEvoEnv:
                 self._fold(reason)
             self._finish(reason)
 
+    @property
+    def segments(self) -> Tuple[FoldedSegment, ...]:
+        """The segments folded so far, as the context provider sees them."""
+        return tuple(self._segments)
+
     def episode_record(self) -> Dict[str, Any]:
         """The model-agnostic trace.jsonl record of all segments folded so far."""
         return drop_nulls(

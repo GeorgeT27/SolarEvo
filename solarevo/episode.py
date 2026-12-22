@@ -20,9 +20,9 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Seque
 
 from solarevo.autoresearch.noise import estimate_noise
 from solarevo.autoresearch.policy_prompts import DUAL_TRACK_PROMPT
-from solarevo.autoresearch.research_context import ResearchContext
+from solarevo.autoresearch.research_context import HintSource, ResearchContext
 from solarevo.autoresearch.roi_ledger import Noise
-from solarevo.paper_rag import CardError, MethodCard, PaperHints, load_cards
+from solarevo.paper_rag import OUTCOME_MODES, CardError, MethodCard, is_paper_kb, load_cards, load_hint_source
 from solarevo.runtime import SolarEvoEnv, TraceLogger
 from solarevo.runtime.llm_client import OpenAIChatClient
 from solarevo.runtime.prompts import SYSTEM_PROMPT
@@ -72,7 +72,8 @@ class EpisodeConfig:
     max_turns: int = 60
 
     policy: str = "dual_track"  # "base" is the plain prompt without ledger and attribution, for comparison
-    paper_kb: Optional[str] = None  # directory of paper cards
+    paper_kb: Optional[str] = None  # directory of paper cards, or an offline PaSa knowledge base (with papers.sqlite)
+    paper_outcomes: str = "read"  # off | read | write paper_outcomes.jsonl of a PaSa knowledge base; off outside held_in
     enable_sensitivity_probe: bool = False
     noise_seeds: int = 3  # trainings of exp_0 with different seeds, once per baseline, to measure the noise
     significance_delta: Optional[float] = None  # None: from noise_seeds
@@ -127,7 +128,11 @@ class EpisodeConfig:
             raise ConfigError(f"policy must be one of {', '.join(POLICIES)}")
         if self.significance_delta is not None and self.significance_delta < 0:
             raise ConfigError("significance_delta must not be negative")
-        self.paper_cards()
+        if self.paper_outcomes not in OUTCOME_MODES:
+            raise ConfigError(f"paper_outcomes must be one of {', '.join(OUTCOME_MODES)}")
+        source = self.hint_source()
+        if callable(getattr(source, "close", None)):
+            source.close()  # type: ignore[union-attr]
         try:
             self.workspace_manager()
             self.l2_config()
@@ -139,8 +144,19 @@ class EpisodeConfig:
         return Path(self.trace_out or Path(self.runs_root, "trace.jsonl"))
 
     def paper_cards(self) -> List[MethodCard]:
+        """The cards of a card library; none for a PaSa knowledge base, see ``hint_source``."""
         try:
-            return load_cards(self.paper_kb) if self.paper_kb else []
+            return load_cards(self.paper_kb) if self.paper_kb and not is_paper_kb(self.paper_kb) else []
+        except CardError as exc:
+            raise ConfigError(f"paper_kb: {exc}") from exc
+
+    def hint_source(self, episode_id: str = "") -> Optional[HintSource]:
+        """``PaSaHints`` or ``PaperHints`` for ``paper_kb``, whichever it holds; None without one."""
+        if not self.paper_kb:
+            return None
+        try:
+            return load_hint_source(self.paper_kb, outcomes=self.paper_outcomes, episode_id=episode_id or self.episode_id or "",
+                                    split_group=self.split_group)
         except CardError as exc:
             raise ConfigError(f"paper_kb: {exc}") from exc
 
@@ -256,7 +272,6 @@ def run_episode(
     manager = config.workspace_manager()
     l2_config = config.l2_config()
     diagnosis = _diagnosis_module()
-    cards = config.paper_cards()
 
     with manager.session(config.episode_id) as workspace:
         episode_id = workspace.parent.name
@@ -287,18 +302,15 @@ def run_episode(
             "prompt_version": "sha256:" + hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16],
             "significance_delta": round(noise.gain, 4),
         }
-        env = SolarEvoEnv(
-            ctx,
-            metadata=metadata,
-            system_prompt=system_prompt,
-            max_steps=config.max_turns,
-            context_provider=ResearchContext(
-                noise=noise, probe=baseline.extras.get("probe"), hints=PaperHints(cards) if cards else None, notes=config.policy != "base"
-            ),
-        )
+        hints = config.hint_source(episode_id)
+        context = ResearchContext(noise=noise, probe=baseline.extras.get("probe"), hints=hints, notes=config.policy != "base")
+        env = SolarEvoEnv(ctx, metadata=metadata, system_prompt=system_prompt, max_steps=config.max_turns, context_provider=context)
         try:
             record = OpenAIRunner(env, client, trace).run()
+            _settle_hints(context, ctx, env, episode_id)
         finally:
+            if callable(getattr(hints, "close", None)):
+                hints.close()  # type: ignore[union-attr]
             if config.keep_mutable:
                 # An episode that ends on its budget leaves the last experiment in place, not the best one.
                 restored, message = ctx.restore_snapshot(env.episode_record()["best_exp_id"])
@@ -323,6 +335,17 @@ def run_episode(
     if config.keep_mutable:
         summary["artifact_path"] = str(workspace.parent / "artifacts" / Path(manager.mutable_rel).name)
     return {key: value for key, value in summary.items() if value is not None}
+
+
+def _settle_hints(context: ResearchContext, ctx: ToolContext, env: SolarEvoEnv, episode_id: str) -> None:
+    """Record what each shown paper was worth; a failure here must not cost the finished episode."""
+    try:
+        written = context.settle(ctx, env.segments)
+    except Exception:  # noqa: BLE001
+        logger.exception("%s: the paper outcomes were not recorded", episode_id)
+        return
+    if written:
+        logger.info("%s: recorded %d paper outcomes", episode_id, written)
 
 
 def _diagnosis_module() -> Optional[ModuleType]:

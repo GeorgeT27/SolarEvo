@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Mapping, Optional, Protocol, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
 from solarevo.runtime.external_hints import ExternalHints
 from solarevo.runtime.prompts import PromptContext
@@ -17,11 +18,28 @@ from .roi_ledger import Noise, Segment, Status, Trial, build_ledger, collect_tri
 
 
 class HintSource(Protocol):
-    """Finds reference material for symptoms, or returns None if it has nothing new to offer."""
+    """Finds reference material for symptoms, or returns None if it has nothing new to offer.
+
+    Two optional extras, found by duck typing: a source with ``accepts_context = True`` gets a third
+    argument, ``context=`` (see ``hint_context``), and one with a ``settle(credits)`` method is told after the
+    episode what each item of its hints was worth (see ``settle``).
+    """
 
     def reset(self) -> None: ...
 
     def request(self, trigger: str, symptoms: Sequence[Symptom]) -> Optional[ExternalHints]: ...
+
+
+@dataclass(frozen=True)
+class HintCredit:
+    """One hint item's share of the marginal gain of a trial whose prompt showed it."""
+
+    paper_id: str  # the item's id
+    delta_gain: float  # 0.0 if the trial's change was within the noise
+    symptoms: Tuple[str, ...] = ()  # the symptoms the hints were asked for
+    exp_id: str = ""
+    region: str = ""
+    patch_summary: str = ""  # the hypothesis of a trial that gained
 
 
 class ResearchContext:
@@ -57,7 +75,7 @@ class ResearchContext:
         for trial in trials:
             ctx.lineage[trial.exp_id].slice_effect = render_slices(trial.slices)
         findings = attribute(diagnosis_sections(ctx.diagnoses.get(ctx.current_exp_id, {}))["summary"], probe=self._probe)
-        self._update_hints(trials, findings)
+        self._update_hints(ctx, trials, findings)
         notes = self._render(ctx, trials, findings) if self._notes else []
         return PromptContext(notes=notes, external_hints=self._hints, extended_lineage=self._notes)
 
@@ -72,7 +90,7 @@ class ResearchContext:
             notes.append("This is the last trial.")
         return [note for note in notes if note]
 
-    def _update_hints(self, trials: List[Trial], findings: List[Finding]) -> None:
+    def _update_hints(self, ctx: ToolContext, trials: List[Trial], findings: List[Finding]) -> None:
         if self._source is None:
             return
         if len(trials) > self._trials_seen:
@@ -83,10 +101,30 @@ class ResearchContext:
         symptoms = [finding.symptom for finding in findings]
         if self._trigger == "structural_conflict":
             symptoms.insert(0, Symptom.REGIME_CONFLICT)
-        found = self._source.request(self._trigger, symptoms)
+        if getattr(self._source, "accepts_context", False) is True:
+            found = self._source.request(self._trigger, symptoms, context=self.hint_context(ctx, trials))  # type: ignore[call-arg]
+        else:
+            found = self._source.request(self._trigger, symptoms)
         if found is not None:
             self._hints = found
             self._trigger = None  # until then keep asking: after a loss the agent first has to roll back
+
+    def hint_context(self, ctx: ToolContext, trials: Sequence[Trial]) -> Dict[str, Any]:
+        """What a source that asks for it gets: the trials so far and the hypotheses that did not pay off."""
+        rows = [
+            {"exp_id": trial.exp_id, "regions": [region.value for region in trial.regions], "marginal_gain": trial.marginal_gain,
+             "failure": trial.failure, "hypothesis": ctx.lineage[trial.exp_id].hypothesis}
+            for trial in trials
+        ]
+        failed = [row["hypothesis"] for row in rows if row["marginal_gain"] is None or row["marginal_gain"] < -self._noise.gain]
+        return {"current_exp_id": ctx.current_exp_id, "trials": rows, "failed_hypotheses": [text for text in failed if text]}
+
+    def settle(self, ctx: ToolContext, segments: Sequence[Segment]) -> int:
+        """After the episode: give a source with ``settle`` the credits of its hints; returns what it reports."""
+        settle = getattr(self._source, "settle", None)
+        if not callable(settle):
+            return 0
+        return int(settle(hint_credits(ctx, segments, self._noise)) or 0)
 
     def _reason(self, trials: List[Trial]) -> Optional[str]:
         last = trials[-1]
@@ -98,6 +136,32 @@ class ResearchContext:
         if last.marginal_gain is None or last.marginal_gain < -self._noise.gain:
             return "setback"
         return None
+
+
+def hint_credits(ctx: ToolContext, segments: Sequence[Segment], noise: Noise) -> List[HintCredit]:
+    """Each scored trial's marginal gain, split evenly among the hint items its prompt showed.
+
+    A change within the noise counts as 0, so a paper that is shown often and never helps sinks towards no
+    effect; losses count with their sign. Trials that were never scored (L1 failures) give nothing: they say
+    more about the patch than about the idea.
+    """
+    shown: Dict[str, Mapping[str, Any]] = {}
+    for segment in segments:
+        meta = getattr(segment, "external_hints_meta", None)
+        if segment.exp_id and meta and segment.exp_id not in shown:
+            shown[segment.exp_id] = meta
+    credits = []
+    for trial in collect_trials(ctx, segments, noise):
+        meta = shown.get(trial.exp_id)
+        items = [item for item in (meta or {}).get("items", []) if item.get("id")]
+        if trial.marginal_gain is None or not items:
+            continue
+        gain = trial.marginal_gain if abs(trial.marginal_gain) > noise.gain else 0.0
+        summary = " ".join(ctx.lineage[trial.exp_id].hypothesis.split())[:300] if gain > 0 else ""
+        region = trial.regions[0].value if trial.regions else ""
+        credits += [HintCredit(str(item["id"]), gain / len(items), tuple(meta.get("symptoms", ())), trial.exp_id, region, summary)  # type: ignore[union-attr]
+                    for item in items]
+    return credits
 
 
 def _classify(ctx: ToolContext, node: ExperimentNode) -> str:

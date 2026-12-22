@@ -1,4 +1,4 @@
-"""Command line of SolarEvo: ``solarevo run | batch | check-env | check-paper-kb | export-sft``.
+"""Command line of SolarEvo: ``solarevo run | batch | check-env | build-paper-kb | check-paper-kb | export-sft``.
 
 Only parses arguments and prints; the work is in ``solarevo.episode`` and ``solarevo.check_env``.
 Results go to stdout as one JSON object per line, progress and errors to stderr.
@@ -24,6 +24,9 @@ from solarevo.check_env import check_environment
 from solarevo.episode import POLICIES, Components, ConfigError, EpisodeConfig, parse_gpus, run_batch, run_episode
 from solarevo.paper_rag.cards import CardError, load_cards
 from solarevo.paper_rag.hints import estimate_tokens
+from solarevo.paper_rag.outcomes import OUTCOME_MODES, OUTCOMES_FILE, OutcomeLedger
+from solarevo.paper_rag.queries import rule_queries
+from solarevo.paper_rag.store import PaperKB, build_kb, is_paper_kb
 from solarevo.runtime.sft_export import REASONING_MODES, add_hint_arguments, convert_trace_file
 from solarevo.runtime.trace_logger import mask_secrets
 
@@ -51,7 +54,15 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--skip-llm", action="store_true", help="do not contact the LLM server")
     _add_episode_options(check)
 
-    papers = commands.add_parser("check-paper-kb", help="check a directory of paper cards and show what they cover")
+    build = commands.add_parser("build-paper-kb", help="build or update an offline PaSa knowledge base from JSONL or Markdown papers")
+    build.add_argument("sources", nargs="+", help=".jsonl files, .md files, or directories of them")
+    build.add_argument("--out", required=True, help="the knowledge base directory, e.g. pv_paper_kb")
+    build.add_argument("--embeddings", nargs=2, metavar=("MATRIX.npy", "IDS.json"), help="one vector per paper")
+    build.add_argument("--symptom-embeddings", nargs=2, metavar=("MATRIX.npy", "IDS.json"),
+                       help="one vector per symptom name, from the same embedding model")
+    build.add_argument("--prune", action="store_true", help="remove papers that are in none of the sources")
+
+    papers = commands.add_parser("check-paper-kb", help="check a directory of paper cards or a PaSa knowledge base and show what it covers")
     papers.add_argument("directory")
 
     export = commands.add_parser("export-sft", help="convert trace.jsonl to SFT samples")
@@ -77,7 +88,9 @@ def _add_episode_options(parser: argparse.ArgumentParser) -> None:
     options.add_argument("--reasoning-field", help="field that returns earlier reasoning: reasoning_content (DeepSeek), reasoning (vLLM), none")
     options.add_argument("--max-trials", type=int)
     options.add_argument("--policy", choices=list(POLICIES), help="dual_track (default), or base for the plain prompt")
-    options.add_argument("--paper-kb", help="directory of paper cards to show to the model")
+    options.add_argument("--paper-kb", help="paper cards or an offline PaSa knowledge base (with papers.sqlite) to show to the model")
+    options.add_argument("--paper-outcomes", choices=OUTCOME_MODES,
+                         help="use (read) or also record (write) what shown papers gained; held_in episodes only (default: read)")
     options.add_argument("--enable-sensitivity-probe", action=argparse.BooleanOptionalAction, help="measure which inputs exp_0 uses")
     options.add_argument("--noise-seeds", type=int, help="seeds to measure the score noise with, once per baseline (default: 3)")
     options.add_argument("--significance-delta", type=float, help="fixed noise limit of delta_gain instead of a measured one")
@@ -95,7 +108,8 @@ def main(argv: Optional[Sequence[str]] = None, *, components: Components = Compo
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     logging.getLogger("solarevo").setLevel(logging.INFO)
-    command = {"run": _run, "batch": _batch, "check-env": _check_env, "check-paper-kb": _check_paper_kb, "export-sft": _export_sft}[args.command]
+    command = {"run": _run, "batch": _batch, "check-env": _check_env, "build-paper-kb": _build_paper_kb, "check-paper-kb": _check_paper_kb,
+               "export-sft": _export_sft}[args.command]
     try:
         with _sigterm_as_exception():
             return command(args, components)
@@ -155,7 +169,18 @@ def _check_env(args: argparse.Namespace, components: Components) -> int:
     return 1 if failed else 0
 
 
+def _build_paper_kb(args: argparse.Namespace, components: Components) -> int:
+    try:
+        report = build_kb(args.sources, args.out, prune=args.prune, embeddings=args.embeddings, symptom_embeddings=args.symptom_embeddings)
+    except CardError as exc:
+        raise ConfigError(str(exc)) from exc
+    print(json.dumps({"out": args.out, **vars(report)}))
+    return 0
+
+
 def _check_paper_kb(args: argparse.Namespace, components: Components) -> int:
+    if is_paper_kb(args.directory):
+        return _check_pasa_kb(args.directory)
     try:
         cards = load_cards(args.directory)
     except CardError as exc:
@@ -166,6 +191,30 @@ def _check_paper_kb(args: argparse.Namespace, components: Components) -> int:
     missing = [symptom.value for symptom in Symptom if not any(symptom in card.symptoms for card in cards)]
     if missing:
         print(f"no card for: {', '.join(missing)}")
+    return 0
+
+
+def _check_pasa_kb(directory: str) -> int:
+    try:
+        kb = PaperKB(directory)
+    except CardError as exc:
+        raise ConfigError(str(exc)) from exc
+    try:
+        print("  ".join(f"{key} {value}" for key, value in kb.stats().items()))
+        missing = []
+        for symptom in Symptom:
+            hits = kb.search([term for query in rule_queries(symptom) for term in query], 100)
+            tagged = len(kb.tagged(symptom))
+            print(f"{symptom.value:<18} {len(hits):>4} matching  {tagged:>3} tagged")
+            if not hits:
+                missing.append(symptom.value)
+        if missing:
+            print(f"no paper for: {', '.join(missing)}")
+        ledger = OutcomeLedger(Path(directory, OUTCOMES_FILE))
+        if records := ledger.summary():
+            print(f"outcomes of {len(records)} papers; most helpful: " + ", ".join(f"{paper_id} x{weight:.2f}" for paper_id, _, weight in records[:5]))
+    finally:
+        kb.close()
     return 0
 
 
