@@ -15,6 +15,8 @@ defaults:
   max_trials: 5
   epochs: 3.0
   noise_seeds: 3
+  confirm_seeds: 3
+  allow_hpo: true
   policy: dual_track
   paper_outcomes: write
   runs_root: runs/batch_held_in

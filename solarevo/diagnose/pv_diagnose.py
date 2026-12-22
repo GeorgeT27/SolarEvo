@@ -205,6 +205,13 @@ def make_l2_diagnosis_callback(
             references={name: ctx.diagnoses[name] for name in names},
             config=config,
         )
+        seeds = {name: details[name] for name in ("seed_scores", "seed_mean", "seed_std", "confirmed_multi_seed") if name in details}
+        if "confirmed_multi_seed" in seeds:  # the scores are the mean of these runs, everything else is from the first
+            for name in ("seed_mean", "seed_std"):
+                if name in seeds:
+                    seeds[name] = round(seeds[name], 4)
+            seeds["seed_scores"] = {seed: round(score, 4) for seed, score in seeds["seed_scores"].items()}
+            ctx.diagnoses[node.exp_id]["summary"]["multi_seed"] = seeds
 
     return on_l2_complete
 

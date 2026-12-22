@@ -55,7 +55,7 @@ SolarEvo/
 1. `get_diagnosis(exp_id, section="summary")`：读取 `ToolContext.diagnoses[exp_id]` 的两层渐进式机理 JSON（默认返回 Layer 1 `summary` 体检总表；可选按需下钻 `section ∈ {"summary", "hourly", "stations", "worst_cases", "compare"}`，100% 向后兼容旧单参数调用与扁平字典）。
 2. `read_code(path, start_line, end_line)`：读白名单（`forecast_backbones/`, `interfaces/`, `docs/`），单次 $\le 120$ 行。
 3. `apply_patch(file_path, mode, action_type, hypothesis, replacement, target_block=None)`：写白名单（仅 `forecast_backbones/exp_*/`），强绑 `action_type ∈ {Follow-up, Composition}` 与 `hypothesis`（$\ge 10$ 字符），自动打快照与记录 `parent_exp_id`。
-4. `verify_and_run(mode, exp_id=None)`：`l1` 先跑 `ast.parse` 再调可注入的 `ctx.l1_verifier`；`l2` 强制要求 L1 先通过并消耗 1 次 Trial 预算，自动按 `ctx.significance_delta` 判定 `NO_SIGNIFICANT_GAIN`；报错自动截断尾 30 行。
+4. `verify_and_run(mode, exp_id=None, hpo_space=None)`：`l1` 先跑 `ast.parse` 再调可注入的 `ctx.l1_verifier`；`l2` 强制要求 L1 先通过并消耗 1 次 Trial 预算，自动按 `ctx.significance_delta` 判定 `NO_SIGNIFICANT_GAIN`；`l2_hpo` 对已有 L2 分数的当前版本做一次有界调参并生成新节点（见 [03 第 7 节](03_AUTORESEARCH_POLICY_SPEC.md)）；报错自动截断尾 30 行。
 5. `rollback_or_finish(mode, target_exp_id, summary)`：一键还原历史快照分支，或锁定最优 `target_exp_id` 结束 episode。
 
 ---
@@ -221,6 +221,7 @@ SolarEvo/
 }
 ```
 
+- 有实验的分段另有 `trial_kind`、`seed_scores`、`seed_mean`、`seed_std`、`confirmed_multi_seed`、`hpo_trials_used`、`hpo_best_params`；Episode 顶层另有 `delta_arch`、`delta_hpo`、`n_l2_runs`、`n_hpo_runs`、`hpo_trials_total`（口径见 [03 第 7.5 节](03_AUTORESEARCH_POLICY_SPEC.md)）。
 - 值为空的键一律省略（如成功 Trial 没有 `failure_tag`；未改动代码的收尾分段没有 `exp_id`）。
 - `tool_calls[].function.arguments` 保持 OpenAI 标准的 JSON 字符串；导出 SFT 时才转为对象。
 - `final_reward` 由 Phase 4 奖励函数计算，运行时暂不写入。

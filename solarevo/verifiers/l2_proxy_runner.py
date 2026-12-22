@@ -8,6 +8,9 @@ Scoring rule, identical for the baseline and every experiment: the final checkpo
 run, scored once by the frozen ``evaluate_bundle``. A best-checkpoint rule would add selection bias
 that grows with the number of checkpoints, which the model under test could influence.
 
+With ``confirm_seeds > 1`` a gain that would make the experiment the new best is measured again with more
+seeds, and the mean over all of them counts (``L2Evaluator.settle``).
+
 Limit: model code and scoring share one process, so code that deliberately patches the evaluator in
 memory is not detected. ``pre_run_check`` only covers files.
 """
@@ -20,12 +23,13 @@ import math
 import os
 import re
 import signal
+import statistics
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
@@ -99,6 +103,8 @@ class L2ProxyConfig:
     overrides: Mapping[str, Any] = field(default_factory=dict)
     output_root: Optional[Union[str, Path]] = None  # default: <workspace>/.solarevo_l2, deleted with it
     python: str = sys.executable
+    confirm_seeds: int = 1  # seeds in total: ``seed``, ``seed + 1``, ...; 1 switches confirmation off
+    seed_baselines: Mapping[int, Metrics] = field(default_factory=dict)  # scores of exp_0 by seed, as far as known
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"\w+", self.base_model):
@@ -112,6 +118,8 @@ class L2ProxyConfig:
             raise ValueError("regression_threshold is a relative change and must be <= 0")
         if self.epochs <= 0 or self.timeout_s <= 0 or (self.max_steps is not None and self.max_steps <= 0):
             raise ValueError("epochs, max_steps and timeout_s must be positive")
+        if self.confirm_seeds < 1:
+            raise ValueError("confirm_seeds must be at least 1")
 
     @property
     def template_path(self) -> str:
@@ -349,23 +357,174 @@ def _untrained_changes(workspace: Path, node: ExperimentNode, base_model: str) -
     return [name for name in node.changed_files if not (workspace / name).resolve().is_relative_to(trained)]
 
 
+def model_files(root: Path, base_model: str) -> Dict[str, bytes]:
+    """The mutable model directory of a workspace or snapshot, by path relative to ``root``."""
+    directory = root / "forecast_backbones" / f"exp_{base_model}"
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in directory.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts
+    }
+
+
 def _snapshot_mismatch(workspace: Path, node: ExperimentNode, base_model: str) -> bool:
     """Whether the workspace holds other code than ``node``.
 
     ``verify_and_run(exp_id=...)`` accepts any experiment but does not restore its files.
     """
-    if not node.snapshot_dir:
-        return False
+    return bool(node.snapshot_dir) and model_files(workspace, base_model) != model_files(Path(str(node.snapshot_dir)), base_model)
 
-    def files(root: Path) -> Dict[str, bytes]:
-        directory = root / "forecast_backbones" / f"exp_{base_model}"
-        return {
-            path.relative_to(directory).as_posix(): path.read_bytes()
-            for path in directory.rglob("*")
-            if path.is_file() and "__pycache__" not in path.parts
+
+def mean_metrics(runs: Sequence[Metrics]) -> Dict[str, Optional[float]]:
+    """Mean of each board; None where one of the runs has no score, which the regression guard then reports."""
+    result: Dict[str, Optional[float]] = {}
+    for board in METRICS:
+        scores = [score for run in runs if (score := run.get(board)) is not None]
+        result[board] = statistics.fmean(scores) if len(scores) == len(runs) else None
+    return result
+
+
+class L2Failure(Exception):
+    """A run without an acceptable score. ``details`` is the second value of an L2VerifierFn."""
+
+    def __init__(self, kind: str, message: str, run: Optional[L2RunResult] = None) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.details: Dict[str, Any] = {"message": message, "failure_tag": FAILURE_TAGS[kind].value, "failure_kind": kind}
+        if run is not None:
+            self.details.update(run_dir=str(run.run_dir), log_path=str(run.log_path), duration_s=run.duration_s)
+
+
+class L2Evaluator:
+    """The one way a model version gets a score: for ``mode='l2'``, each trial of an HPO, and confirmation runs.
+
+    See ``make_l2_verifier`` for the arguments.
+    """
+
+    def __init__(
+        self,
+        config: L2ProxyConfig,
+        baseline: Union[Metrics, Callable[[], Metrics]],
+        on_l2_complete: Optional[Callable[[ExperimentNode, Dict[str, Any]], None]] = None,
+        pre_run_check: Optional[Callable[[Path], None]] = None,
+    ) -> None:
+        self.config = config
+        self._baseline, self._on_complete, self._check = baseline, on_l2_complete, pre_run_check
+        self._lock = threading.Lock()
+        self._resolved: List[Metrics] = []
+
+    def baseline(self) -> Metrics:
+        with self._lock:
+            if not self._resolved:
+                self._resolved.append(self._baseline() if callable(self._baseline) else self._baseline)
+            return self._resolved[0]
+
+    def require_workspace_of(self, workspace: Path, node: ExperimentNode) -> None:
+        """Raise L2Failure unless the workspace holds the code of ``node`` and training would use it."""
+        base_model = self.config.base_model
+        if untrained := _untrained_changes(workspace, node, base_model):
+            raise L2Failure("untrained_change", f"{node.exp_id} changed files that are not trained: {untrained}. "
+                            f"Apply the patch under forecast_backbones/exp_{base_model}/ instead.")
+        if _snapshot_mismatch(workspace, node, base_model):
+            raise L2Failure("stale_workspace", f"The workspace does not hold the code of {node.exp_id}. "
+                            f"Run rollback_or_finish(mode='rollback', target_exp_id='{node.exp_id}') first.")
+
+    def _verify_frozen(self, workspace: Path, when: str, run: Optional[L2RunResult] = None) -> None:
+        try:
+            if self._check is not None:
+                self._check(workspace)
+        except Exception as exc:
+            text = _message(f"Workspace check failed {when} training; no score was accepted.", f"{type(exc).__name__}: {exc}")
+            raise L2Failure("integrity", text, run) from exc
+
+    def score(
+        self, workspace: Path, exp_id: str, *, seed: Optional[int] = None, timeout_s: Optional[float] = None
+    ) -> Tuple[L2RunResult, Dict[str, Any]]:
+        """Train the workspace's code once and compare it with the baseline of the same seed. Raises L2Failure."""
+        config = replace(self.config, seed=self.config.seed if seed is None else seed, timeout_s=timeout_s or self.config.timeout_s)
+        try:
+            _check_scores("baseline", self.baseline())
+        except NotComparableError as exc:
+            raise L2Failure("not_comparable", str(exc)) from exc
+        self._verify_frozen(workspace, "before")
+        run = run_l2_proxy(workspace, config, exp_id)
+        self._verify_frozen(workspace, "after", run)
+        if not run.ok:
+            raise L2Failure(run.failure_kind or "code_error", run.message, run)
+        try:
+            return run, self._gain([config.seed], [run.metrics])
+        except NotComparableError as exc:
+            raise L2Failure("not_comparable", str(exc), run) from exc
+
+    def _reference(self, seeds: Sequence[int]) -> Metrics:
+        """exp_0 trained with the same seeds; the usual baseline if that was not measured."""
+        known = self.config.seed_baselines
+        return mean_metrics([known[seed] for seed in seeds]) if all(seed in known for seed in seeds) else self.baseline()
+
+    def _gain(self, seeds: Sequence[int], runs: Sequence[Metrics]) -> Dict[str, Any]:
+        return compute_gain(mean_metrics(runs), self._reference(seeds), self.config)
+
+    def settle(self, workspace: Path, node: ExperimentNode, run: L2RunResult, gain: Dict[str, Any]) -> Dict[str, Any]:
+        """Turn the first scored run of the workspace's code into the final result of ``node``.
+
+        If the gain exceeds ``node.gain_to_beat`` without a regressed board, the remaining seeds are trained and
+        the mean of all decides. ``confirmed_multi_seed`` is False for a gain that was not worth it, too: such a
+        score comes from one seed and must not replace a confirmed one.
+        """
+        seeds, runs = [self.config.seed], [run.metrics]
+        duration, problem = run.duration_s, ""
+        threshold = node.gain_to_beat or 0.0
+
+        def convincing() -> bool:
+            return gain["delta_gain"] > threshold and not gain["regression_guard_triggered"]
+
+        confirming = self.config.confirm_seeds > 1 and convincing()
+        if confirming:
+            for seed in range(self.config.seed + 1, self.config.seed + self.config.confirm_seeds):
+                logger.info("%s: gain %+.4f with one seed, confirming with seed %d", node.exp_id, gain["delta_gain"], seed)
+                try:
+                    other, _ = self.score(workspace, node.exp_id, seed=seed)
+                except L2Failure as exc:
+                    if exc.kind == "integrity":
+                        raise
+                    problem = f"Seed {seed}: {str(exc).splitlines()[0]}"  # a model that trains only by luck is no improvement
+                    break
+                seeds.append(seed)
+                runs.append(other.metrics)
+                duration += other.duration_s
+            gain = self._gain(seeds, runs)
+
+        details: Dict[str, Any] = {
+            "metrics": mean_metrics(runs),
+            **gain,
+            "eligible_entities": run.eligible_entities,
+            "checkpoint_step": run.checkpoint_step,
+            "model_file": run.model_file,
+            "run_dir": str(run.run_dir),
+            "log_path": str(run.log_path),
+            "duration_s": round(duration, 2),
+            **self._seed_statistics(seeds, runs),
         }
+        if self.config.confirm_seeds > 1:
+            details["confirmed_multi_seed"] = confirming and not problem and convincing()
+        if problem:
+            details["confirmation_error"] = problem
+        if run.pred_parquet_path is not None:
+            details["pred_parquet_path"] = str(run.pred_parquet_path)
+        if self._on_complete is not None:
+            try:
+                self._on_complete(node, details)
+            except Exception as exc:
+                logger.exception("on_l2_complete failed for %s", node.exp_id)
+                details["callback_error"] = f"{type(exc).__name__}: {exc}"
+        return details
 
-    return files(workspace) != files(Path(node.snapshot_dir))
+    def _seed_statistics(self, seeds: Sequence[int], runs: Sequence[Metrics]) -> Dict[str, Any]:
+        reference = self._reference(seeds)  # one for all seeds, so that the mean of the gains is the gain of the mean
+        gains = [compute_gain(metrics, reference, self.config) for metrics in runs]
+        scores = [gain.get("uncapped_delta_gain", gain["delta_gain"]) for gain in gains]
+        spread = {"seed_std": statistics.stdev(scores)} if len(scores) > 1 else {}
+        return {"seed_scores": {str(seed): score for seed, score in zip(seeds, scores)}, "seed_mean": statistics.fmean(scores), **spread}
 
 
 def make_l2_verifier(
@@ -386,72 +545,15 @@ def make_l2_verifier(
     ``on_l2_complete(node, details)`` runs after a successful comparison. If it raises, the training
     result stands; the error is logged and returned as ``callback_error``.
     """
-    lock = threading.Lock()
-    resolved: List[Metrics] = []
-
-    def resolve_baseline() -> Metrics:
-        with lock:
-            if not resolved:
-                resolved.append(baseline() if callable(baseline) else baseline)
-            return resolved[0]
-
-    def failure(kind: str, message: str, run: Optional[L2RunResult] = None) -> Tuple[bool, Dict[str, Any]]:
-        details: Dict[str, Any] = {"message": message, "failure_tag": FAILURE_TAGS[kind].value, "failure_kind": kind}
-        if run is not None:
-            details.update(run_dir=str(run.run_dir), log_path=str(run.log_path), duration_s=run.duration_s)
-        return False, details
-
-    def integrity_problem(workspace: Path, when: str) -> Optional[str]:
-        try:
-            if pre_run_check is not None:
-                pre_run_check(workspace)
-        except Exception as exc:
-            return _message(f"Workspace check failed {when} training; no score was accepted.", f"{type(exc).__name__}: {exc}")
-        return None
+    evaluator = L2Evaluator(config, baseline, on_l2_complete, pre_run_check)
 
     def verify(workspace_root: Path, node: ExperimentNode) -> Tuple[bool, Dict[str, Any]]:
         workspace = Path(workspace_root).resolve()
-        if untrained := _untrained_changes(workspace, node, config.base_model):
-            return failure("untrained_change", f"{node.exp_id} changed files that are not trained: {untrained}. "
-                           f"Apply the patch under forecast_backbones/exp_{config.base_model}/ instead.")
-        if _snapshot_mismatch(workspace, node, config.base_model):
-            return failure("stale_workspace", f"The workspace does not hold the code of {node.exp_id}. "
-                           f"Run rollback_or_finish(mode='rollback', target_exp_id='{node.exp_id}') first.")
-        base = resolve_baseline()
         try:
-            _check_scores("baseline", base)
-        except NotComparableError as exc:
-            return failure("not_comparable", str(exc))
-        if problem := integrity_problem(workspace, "before"):
-            return failure("integrity", problem)
-        run = run_l2_proxy(workspace, config, node.exp_id)
-        if problem := integrity_problem(workspace, "after"):
-            return failure("integrity", problem, run)
-        if not run.ok:
-            return failure(run.failure_kind or "code_error", run.message, run)
-        try:
-            gain = compute_gain(run.metrics, base, config)
-        except NotComparableError as exc:
-            return failure("not_comparable", str(exc), run)
-
-        details: Dict[str, Any] = {
-            "metrics": run.metrics,
-            **gain,
-            "eligible_entities": run.eligible_entities,
-            "checkpoint_step": run.checkpoint_step,
-            "model_file": run.model_file,
-            "run_dir": str(run.run_dir),
-            "log_path": str(run.log_path),
-            "duration_s": run.duration_s,
-        }
-        if run.pred_parquet_path is not None:
-            details["pred_parquet_path"] = str(run.pred_parquet_path)
-        if on_l2_complete is not None:
-            try:
-                on_l2_complete(node, details)
-            except Exception as exc:
-                logger.exception("on_l2_complete failed for %s", node.exp_id)
-                details["callback_error"] = f"{type(exc).__name__}: {exc}"
-        return True, details
+            evaluator.require_workspace_of(workspace, node)
+            run, gain = evaluator.score(workspace, node.exp_id)
+            return True, evaluator.settle(workspace, node, run, gain)
+        except L2Failure as exc:
+            return False, exc.details
 
     return verify

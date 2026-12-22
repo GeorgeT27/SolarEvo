@@ -28,8 +28,12 @@ logger = logging.getLogger(__name__)
 REASONING_MODES = ("think", "field", "drop")
 HINT_LEAK_MODES = ("drop", "keep")
 # Older schemas that only lack optional arguments: every call recorded with them is valid today.
-_COMPATIBLE_SCHEMA_VERSIONS = {"sha256:1dc26234599001bb"}  # before apply_patch(target_region)
-_EPISODE_KEYS = ("episode_id", "station_id", "split_group", "model", "prompt_version", "best_exp_id", "policy")
+_COMPATIBLE_SCHEMA_VERSIONS = {
+    "sha256:1dc26234599001bb",  # before apply_patch(target_region)
+    "sha256:16523096e60aa063",  # before verify_and_run(mode='l2_hpo', hpo_space)
+}
+_EPISODE_KEYS = ("episode_id", "station_id", "split_group", "model", "prompt_version", "best_exp_id", "policy",
+                 "delta_arch", "delta_hpo", "n_l2_runs", "n_hpo_runs", "hpo_trials_total")
 
 
 def episode_to_sft_samples(

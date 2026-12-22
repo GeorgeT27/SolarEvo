@@ -1,6 +1,6 @@
 # Auto-Research 策略层、双轨探索与离线文献卡片设计规范
 
-> **状态**：Section 1–6 已实现（含 v2 离线 PaSa 检索与 `paper_outcomes.jsonl` 战绩账本）；**Section 7（按需轻量 HPO + 两阶段多种子验真 + 奖励遥测字段）已定稿，待 Stage 1 增量实现**。与初稿相比的关键校准：增益按边际值计算、死区由多种子实测、归因采用“可消除误差上限”、离线 PaSa 采用“有网造库 + 断网本地 2 跳引文图”解耦架构、剥离时丢弃引用外挂的样本。
+> **状态**：Section 1–6 已实现（含 v2 离线 PaSa 检索与 `paper_outcomes.jsonl` 战绩账本）；**Section 7（按需轻量 HPO + 两阶段多种子验真 + 奖励遥测字段）已实现，口径见 7.5**。与初稿相比的关键校准：增益按边际值计算、死区由多种子实测、归因采用“可消除误差上限”、离线 PaSa 采用“有网造库 + 断网本地 2 跳引文图”解耦架构、剥离时丢弃引用外挂的样本。
 
 本文档定义 `SolarEvo` 上层 **Auto-Research 策略体系**、**零重训数字化靶点定位**、**双轨切换机制**以及 **离线文献卡片（供 `DeepSeek-V4.1-flash` 产出黄金轨迹，经 Experience Stripping 蒸馏微调 `Qwen 7B / 8B / 27B`）**。
 
@@ -146,7 +146,7 @@ solarevo/
 
 ---
 
-## 7. 按需轻量 HPO、两阶段多种子验真与防“偷懒调参”遥测（定稿 · Stage 1 增量）
+## 7. 按需轻量 HPO、两阶段多种子验真与防“偷懒调参”遥测（已实现 · Stage 1 增量）
 
 ### 7.1 设计动机与边界原则
 1. **为什么不能每轮跑 HPO，也不能全局锁死 1 次**：
@@ -181,3 +181,27 @@ solarevo/
 - `delta_hpo`：全轨迹中轻量 HPO 在最佳机理节点之上贡献的额外净增益；
 - `n_l2_runs`、`n_hpo_runs`、`hpo_trials_total`：L2 与 HPO 的真实调用次数与试验总数（用于计算凸递增成本）；
 - `seed_scores`、`seed_mean`、`seed_std`、`confirmed_multi_seed`：两阶段多种子验真原始记录。
+
+### 7.5 实现口径（与代码一致）
+代码位置：`verifiers/l2_proxy_runner.py::L2Evaluator`（唯一评分入口与多种子确认）、`verifiers/hpo_space.py`（搜索空间校验、YAML 局部改写）、`verifiers/l2_hpo_runner.py`（采样与搜索）、`tools/telemetry.py`（Episode 汇总）。
+
+**多种子确认**
+- 门槛是“当前最优的 `delta_gain` + δ”；还没有有效最优时即为 δ。确认后的均值仍须超过同一门槛且不触发护栏，才算 `confirmed_multi_seed: true`。
+- 开启确认（`confirm_seeds > 1`）后，只有已确认的节点才能成为 `best_exp_id`。未触发确认的单种子节点也记 `false`，以 `seed_scores` 的条数区分。`confirm_seeds: 1` 时不输出该字段，行为与之前相同。
+- 确认时，若基线用同样的种子跑过（`noise_seeds`），就与基线的同种子均值比较，否则与单种子基线比较。因此 `noise_seeds` 应不小于 `confirm_seeds`；直接指定 `significance_delta` 时基线只跑一个种子。
+- `seed_scores` / `seed_mean` / `seed_std` 的单位都是相对基线的 `delta_gain`；`l2_metrics` 是 4 榜均值，诊断的其余部分来自第一个种子的预测。
+- 谱系标签：`UNCONFIRMED_NOISE`（补种子后不成立）、`BOARD_REGRESSION`（有增益但某榜退化）。确认种子训练失败按未确认处理。模型仍可主动提交任意节点。
+
+**`l2_hpo`**
+- 每次试验把候选值写进 `exp_<base>/config/configs.yaml`，再走与 `mode='l2'` 相同的 `L2Evaluator`。这里没有直接调用上游 `run_search`，因为它优化 ODS 两榜并按检查点选优，与 L2 的口径不同。
+- 可搜索 `train.lr / weight_decay / grad_clip / pct_start`，以及 `model.<name>`（须是模型代码里出现过的名字）。训练长度、种子、数据与评测字段都不可搜索。涉及 `model.*` 时，每个候选先过 L1。
+- 节点须先有 L2 分数（`exp_0` 除外），否则无法区分结构增益与调参增益。所有拒绝都发生在扣预算之前。
+- 搜索结果总是新节点，没有提升时也一样；全部试验失败时，新节点的代码与父节点相同。
+- `hpo_timeout_s` 限制整次搜索，不含胜者的确认训练；后者各自受 `l2_timeout_s` 限制。
+- 安装 `optuna`（`pip install -e .[hpo]`）时用 TPE，否则用确定性的均匀取点；组合数很少的离散空间直接遍历。
+
+**奖励遥测**
+- `delta_arch` 与 `delta_hpo` 沿“`exp_0` → 最佳有效节点”的路径，按 `trial_kind` 累加各节点相对最近有分祖先的边际增益，两者之和等于该节点的 `delta_gain`。这样，建立在已调参版本上的结构改动不会冒领调参收益。没有有效增益时两者均为 0。
+- 最佳有效节点取自整条轨迹，不一定是模型提交的 `best_exp_id`。
+- `n_l2_runs` / `n_hpo_runs` 是调用次数（含失败，不含被拒绝的调用）；确认训练不另计，可由 `seed_scores` 得出。`hpo_trials_total` 是实际尝试的候选数。
+- HPO 节点不计入区域账本，也不计入论文战绩。

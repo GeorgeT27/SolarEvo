@@ -27,9 +27,10 @@ from solarevo.runtime import SolarEvoEnv, TraceLogger
 from solarevo.runtime.llm_client import OpenAIChatClient
 from solarevo.runtime.prompts import SYSTEM_PROMPT
 from solarevo.runtime.runner import OpenAIRunner
-from solarevo.tools import ToolContext
-from solarevo.tools.context import L1VerifierFn, L2VerifierFn
+from solarevo.tools import ToolContext, reward_telemetry
+from solarevo.tools.context import HpoTuner, L1VerifierFn, L2VerifierFn
 from solarevo.verifiers.l1_contract import make_l1_verifier
+from solarevo.verifiers.l2_hpo_runner import L2HpoTuner
 from solarevo.verifiers.l2_proxy_runner import L2ProxyConfig, L2RunResult, make_l2_verifier, run_l2_proxy
 from solarevo.verifiers.workspace import BaselineCache, BaselineEntry, WorkspaceManager
 
@@ -86,6 +87,12 @@ class EpisodeConfig:
     l2_overrides: Dict[str, Any] = field(default_factory=dict)  # L2ProxyConfig.overrides
     cuda_visible_devices: Optional[str] = None
 
+    confirm_seeds: int = 3  # a new best is trained with this many seeds and judged by the mean; 1: single seed
+    allow_hpo: bool = True  # verify_and_run(mode='l2_hpo')
+    hpo_n_trials: int = 5  # trainings per search
+    hpo_trial_cost: int = 1  # of max_trials
+    hpo_timeout_s: float = 1800.0  # per search; l2_timeout_s still limits each training
+
     runs_root: str = "runs"
     trace_out: Optional[str] = None  # default: <runs_root>/trace.jsonl
     cache_dir: Optional[str] = None  # default: <runs_root>/baseline_cache
@@ -119,11 +126,13 @@ class EpisodeConfig:
         for name in ("target_repo", "train_dir", "valid_dir"):
             if not Path(getattr(self, name)).exists():
                 raise ConfigError(f"{name} does not exist: {getattr(self, name)}")
-        for name in ("max_trials", "max_turns", "noise_seeds"):
+        for name in ("max_trials", "max_turns", "noise_seeds", "confirm_seeds", "hpo_n_trials", "hpo_trial_cost"):
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name} must be at least 1")
         if self.max_l1_retries < 0:
             raise ConfigError("max_l1_retries must not be negative")
+        if not self.hpo_timeout_s > 0:
+            raise ConfigError("hpo_timeout_s must be positive")
         if self.policy not in POLICIES:
             raise ConfigError(f"policy must be one of {', '.join(POLICIES)}")
         if self.significance_delta is not None and self.significance_delta < 0:
@@ -175,6 +184,7 @@ class EpisodeConfig:
             timeout_s=self.l2_timeout_s,
             cuda_visible_devices=self.cuda_visible_devices,
             overrides=self.l2_overrides,
+            confirm_seeds=self.confirm_seeds,
         )
 
 
@@ -218,6 +228,10 @@ def _run_probe(workspace: Path, run: L2RunResult, config: L2ProxyConfig) -> Dict
     return run_sensitivity_probe(workspace, run, config)
 
 
+def _make_hpo_tuner(config: EpisodeConfig, l2_config: L2ProxyConfig, baseline: Mapping[str, Any], **parts: Any) -> HpoTuner:
+    return L2HpoTuner(l2_config, baseline, n_trials=config.hpo_n_trials, total_timeout_s=config.hpo_timeout_s, **parts)
+
+
 def _probe_python() -> Dict[str, Any]:
     from solarevo.check_env import probe_python
 
@@ -229,7 +243,8 @@ class Components:
     """The parts of an episode that touch the network, run model code or train.
 
     ``make_client`` returns an object with ``model`` and ``complete(messages, tools)``;
-    ``make_l2_verifier`` is called as ``f(l2_config, metrics, on_l2_complete=..., pre_run_check=...)``.
+    ``make_l2_verifier`` is called as ``f(l2_config, metrics, on_l2_complete=..., pre_run_check=...)``,
+    ``make_hpo_tuner`` as ``f(config, l2_config, metrics, l1_verifier=..., on_l2_complete=..., pre_run_check=...)``.
     """
 
     make_client: Callable[[EpisodeConfig, Optional[str]], Any] = _make_client
@@ -238,6 +253,7 @@ class Components:
     make_l2_verifier: Callable[..., L2VerifierFn] = make_l2_verifier
     run_probe: Callable[[Path, L2RunResult, L2ProxyConfig], Dict[str, Any]] = _run_probe
     probe_python: Callable[[], Dict[str, Any]] = _probe_python
+    make_hpo_tuner: Callable[..., HpoTuner] = _make_hpo_tuner
 
 
 class _CancellableClient:
@@ -281,18 +297,27 @@ def run_episode(
         logger.info("%s: baseline %s, starting the episode", episode_id, "from cache" if cached else "computed")
 
         noise = Noise(**baseline.extras["noise"])
+        by_seed = {int(seed): metrics for seed, metrics in baseline.extras.get("seed_metrics", {}).items()}
+        l2_config = dataclasses.replace(l2_config, seed_baselines=by_seed)
+        l1_verifier = components.make_l1_verifier()
         ctx = ToolContext(
             workspace,
             diagnoses={"exp_0": baseline.diagnosis} if baseline.diagnosis else {},
             max_trials=config.max_trials,
             max_l1_retries=config.max_l1_retries,
             significance_delta=noise.gain,
-            l1_verifier=components.make_l1_verifier(),
+            l1_verifier=l1_verifier,
+            allow_hpo=config.allow_hpo,
+            hpo_trial_cost=config.hpo_trial_cost,
         )
         callback = diagnosis.make_l2_diagnosis_callback(ctx, covariates=config.valid_dir) if diagnosis else None
         ctx.l2_verifier = components.make_l2_verifier(
             l2_config, baseline.metrics, on_l2_complete=callback, pre_run_check=manager.verify_frozen
         )
+        if config.allow_hpo:
+            ctx.hpo_tuner = components.make_hpo_tuner(
+                config, l2_config, baseline.metrics, l1_verifier=l1_verifier, on_l2_complete=callback, pre_run_check=manager.verify_frozen
+            )
         system_prompt = POLICIES[config.policy]
         metadata = {
             "episode_id": episode_id,
@@ -317,7 +342,7 @@ def run_episode(
                 if not restored:
                     logger.warning("%s: the kept model code is not the best experiment: %s", episode_id, message)
 
-    nodes = [node for node in ctx.lineage.values() if node.parent_exp_id is not None]
+    nodes = [node for node in ctx.lineage.values() if node.parent_exp_id is not None and node.trial_kind != "hpo"]
     best = ctx.lineage[record["best_exp_id"]]
     summary = {
         "episode_id": episode_id,
@@ -329,6 +354,8 @@ def run_episode(
         "l1_checked": sum(node.l1_passed or node.failure_tag is not None for node in nodes),
         "l1_passed": sum(node.l1_passed for node in nodes),
         "significance_delta": round(noise.gain, 4),
+        "confirmed_multi_seed": best.confirmed_multi_seed,
+        **reward_telemetry(ctx),
         "baseline_cached": cached,
         "trace_path": str(config.trace_path),
     }
@@ -391,6 +418,8 @@ def _baseline(
         for offset in range(1, seeds):
             other = components.run_baseline(workspace, dataclasses.replace(l2_config, seed=l2_config.seed + offset)).raise_for_failure()
             runs.append((other.metrics, diagnose(other).get("summary", {})))
+        if seeds > 1:  # confirmed experiments are compared with exp_0 trained with the same seeds
+            extras["seed_metrics"] = {str(l2_config.seed + offset): metrics for offset, (metrics, _) in enumerate(runs)}
         extras["noise"] = estimate_noise(runs, l2_config).to_dict()
         return run.metrics, bundle, extras
 

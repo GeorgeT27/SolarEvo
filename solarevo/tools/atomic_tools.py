@@ -4,7 +4,7 @@ Tools:
 1. get_diagnosis(exp_id, section="summary")
 2. read_code(path, start_line, end_line)
 3. apply_patch(file_path, mode, action_type, hypothesis, replacement, target_block=None, target_region=None)
-4. verify_and_run(mode, exp_id=None)
+4. verify_and_run(mode, exp_id=None, hpo_space=None)
 5. rollback_or_finish(mode, target_exp_id, summary)
 """
 
@@ -14,9 +14,9 @@ import ast
 import difflib
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
-from .context import ExperimentNode, ToolContext
+from .context import SCORE_FIELDS, ExperimentNode, HpoSpaceError, ToolContext
 from .protocol import (
     DIAGNOSIS_SECTIONS,
     ActionType,
@@ -231,10 +231,140 @@ def _check_python_ast(workspace_root: Path, changed_files: List[str]) -> Optiona
     return None
 
 
-def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None) -> ToolResponse:
-    """Tool 4: Multi-fidelity sandbox verifier (L1 fast contract check / L2 proxy / L3 full)."""
-    if mode not in ("l1", "l2", "l3"):
-        return _fail(ctx, "INVALID_MODE", f"mode must be 'l1', 'l2', or 'l3', got '{mode}'.")
+def _tag_of(value: Any, default: FailureTag) -> FailureTag:
+    return FailureTag(value) if value in FailureTag._value2member_map_ else default
+
+
+def _record_l2(ctx: ToolContext, node: ExperimentNode, info: Mapping[str, Any]) -> Dict[str, Any]:
+    """Store a successful L2 result on its node and return what the model gets to see."""
+    node.l2_metrics = info.get("metrics", {})
+    node.delta_gain = float(info.get("delta_gain", 0.0))
+    for name in SCORE_FIELDS:
+        setattr(node, name, info.get(name))
+    significant = node.delta_gain > ctx.significance_delta
+    refuted = node.confirmed_multi_seed is False and len(node.seed_scores or {}) > 1
+    tag = None
+    if node.confirmed_multi_seed is False and significant and info.get("regression_guard_triggered"):
+        tag = FailureTag.BOARD_REGRESSION
+    elif refuted:
+        tag = FailureTag.UNCONFIRMED_NOISE
+    elif not significant:
+        tag = FailureTag.NO_SIGNIFICANT_GAIN
+    node.failure_tag = tag.value if tag else None
+
+    # A single board that got worse behind a positive weighted gain must stay visible.
+    shown = ("regression_guard_triggered", "regressed_boards", "lost_metrics", "confirmation_error")
+    return {
+        "metrics": node.l2_metrics,
+        "delta_gain": node.delta_gain,
+        "significant_gain": significant,
+        "significance_threshold": ctx.significance_delta,
+        "failure_tag": node.failure_tag,
+        **{key: info[key] for key in shown if info.get(key)},
+        **{name: info[name] for name in SCORE_FIELDS if info.get(name) is not None},
+    }
+
+
+def _run_hpo(ctx: ToolContext, node: ExperimentNode, space: Optional[Mapping[str, Any]]) -> ToolResponse:
+    """``mode='l2_hpo'``: search a few hyperparameters of ``node`` and add the best setting as a new experiment.
+
+    Every refusal comes before the trial is charged.
+    """
+    if not ctx.allow_hpo or ctx.hpo_tuner is None:
+        return _fail(ctx, "HPO_DISABLED", "mode='l2_hpo' is not available in this episode. Use apply_patch and mode='l2'.")
+    if node.exp_id != ctx.current_exp_id:
+        return _fail(
+            ctx,
+            "STALE_WORKSPACE",
+            f"The workspace holds {ctx.current_exp_id}, not {node.exp_id}. "
+            f"Run rollback_or_finish(mode='rollback', target_exp_id='{node.exp_id}') first.",
+        )
+    if node.hpo_done:
+        return _fail(
+            ctx,
+            "HPO_ALREADY_DONE",
+            f"{node.exp_id} was already tuned; no trial was charged. Change the model with apply_patch, "
+            "or roll back to a version that was not tuned yet.",
+        )
+    if node.parent_exp_id is not None and node.delta_gain is None:
+        # Without its own score, the gain of the change and the gain of the tuning could not be told apart.
+        return _fail(ctx, "L2_REQUIRED_BEFORE_HPO", f"{node.exp_id} has no L2 score yet. Run verify_and_run(mode='l2') first.")
+    remaining = ctx.max_trials - ctx.used_trials
+    if remaining <= 0:
+        return _fail(
+            ctx,
+            "TRIAL_BUDGET_EXHAUSTED",
+            f"Trial budget exhausted ({ctx.used_trials}/{ctx.max_trials}). Call rollback_or_finish(mode='finish').",
+            failure_tag=FailureTag.BUDGET_EXHAUSTED,
+        )
+    if remaining < ctx.hpo_trial_cost:
+        return _fail(ctx, "HPO_BUDGET_TOO_SMALL", f"mode='l2_hpo' costs {ctx.hpo_trial_cost} trials; {remaining} remain.")
+    if not space:
+        return _fail(ctx, "INVALID_HPO_SPACE", "mode='l2_hpo' needs hpo_space, e.g. {\"train.lr\": {\"low\": 5e-5, \"high\": 5e-4, \"log\": true}}.")
+    try:
+        plan = ctx.hpo_tuner.plan(ctx.workspace_root, node, space)
+    except HpoSpaceError as exc:
+        return _fail(ctx, "INVALID_HPO_SPACE", str(exc))
+
+    ctx.used_trials += ctx.hpo_trial_cost
+    ctx.n_hpo_runs += 1
+    node.hpo_done = True
+    child = ExperimentNode(
+        exp_id=ctx.next_exp_id(),
+        parent_exp_id=node.exp_id,
+        action_type=ActionType.FOLLOW_UP.value,
+        hypothesis=f"HPO of {', '.join(sorted(space))} on {node.exp_id}.",
+        l1_passed=True,  # the parent passed; the tuner repeats the check for settings that change the model
+        trial_kind="hpo",
+        hpo_done=True,
+    )
+    ctx.lineage[child.exp_id] = child
+    ctx.current_exp_id = child.exp_id
+    ctx.l1_retries_used = 0
+    child.gain_to_beat = ctx.gain_to_beat(child.exp_id)
+    ok_run, info = ctx.hpo_tuner.run(ctx.workspace_root, child, plan)
+    if not ok_run:
+        ctx.restore_snapshot(node.exp_id)
+        ctx.current_exp_id = child.exp_id  # the same code as its parent
+    ctx._snapshot_mutable_area(child.exp_id)
+    child.changed_files = list(info.get("changed_files", []))
+    child.hpo_trials_used = int(info.get("hpo_trials_used", 0))
+    ctx.hpo_trials_total += child.hpo_trials_used
+    trials = {"hpo_trials": info["hpo_trials"]} if info.get("hpo_trials") else {}
+    names = {"exp_id": child.exp_id, "parent_exp_id": node.exp_id}
+    if not ok_run:
+        tag = _tag_of(info.get("failure_tag"), FailureTag.L1_NAN_BUDGET)
+        child.failure_tag = tag.value
+        msg = truncate_traceback(str(info.get("message", "The hyperparameter search failed.")))
+        return _fail(ctx, "L2_HPO_FAILED", msg, failure_tag=tag, extra={**names, **trials})
+
+    child.hpo_best_params = dict(info.get("hpo_best_params", {}))
+    child.diff_summary = ", ".join(f"{name}={value}" for name, value in child.hpo_best_params.items())
+    child.hypothesis = f"HPO on {node.exp_id}: {child.diff_summary}."
+    result = _record_l2(ctx, child, info)
+    return ToolResponse(
+        ok=True,
+        result={
+            **names,
+            "mode": "l2_hpo",
+            **result,
+            "gain_over_parent": result["delta_gain"] - (node.delta_gain or 0.0),
+            "hpo_best_params": child.hpo_best_params,
+            "hpo_trials_used": child.hpo_trials_used,
+            **trials,
+        },
+        trajectory_budget=ctx.budget(),
+    )
+
+
+def verify_and_run(
+    ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None, hpo_space: Optional[Mapping[str, Any]] = None
+) -> ToolResponse:
+    """Tool 4: Multi-fidelity sandbox verifier (L1 fast contract check / L2 proxy / L2 with HPO / L3 full)."""
+    if mode not in ("l1", "l2", "l2_hpo", "l3"):
+        return _fail(ctx, "INVALID_MODE", f"mode must be 'l1', 'l2', 'l2_hpo' or 'l3', got '{mode}'.")
+    if hpo_space is not None and mode != "l2_hpo":
+        return _fail(ctx, "INVALID_ARG", "hpo_space is only valid with mode='l2_hpo'.")
 
     target_id = (exp_id or ctx.current_exp_id).strip()
     if target_id not in ctx.lineage:
@@ -274,8 +404,7 @@ def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None)
             details.update(v_info or {})
             if not passed:
                 node.l1_passed = False
-                tag_str = str(details.get("failure_tag", FailureTag.L1_SYNTAX_SHAPE.value))
-                tag = FailureTag(tag_str) if tag_str in FailureTag._value2member_map_ else FailureTag.L1_SYNTAX_SHAPE
+                tag = _tag_of(details.get("failure_tag"), FailureTag.L1_SYNTAX_SHAPE)
                 node.failure_tag = tag.value
                 msg = truncate_traceback(str(details.get("message", "L1 contract verification failed.")))
                 return _fail(ctx, "L1_CONTRACT_FAILED", msg, failure_tag=tag, extra={"details": details})
@@ -288,7 +417,7 @@ def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None)
             trajectory_budget=ctx.budget(),
         )
 
-    if mode == "l2":
+    if mode in ("l2", "l2_hpo"):
         if not node.l1_passed:
             return _fail(
                 ctx,
@@ -296,6 +425,8 @@ def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None)
                 f"{target_id} has not passed L1 verification yet. Run verify_and_run(mode='l1') first.",
                 failure_tag=FailureTag.L1_SYNTAX_SHAPE,
             )
+        if mode == "l2_hpo":
+            return _run_hpo(ctx, node, hpo_space)
         if ctx.used_trials >= ctx.max_trials:
             node.failure_tag = FailureTag.BUDGET_EXHAUSTED.value
             return _fail(
@@ -308,42 +439,18 @@ def verify_and_run(ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None)
             return _fail(ctx, "L2_VERIFIER_NOT_CONFIGURED", "No L2 proxy runner is attached to ToolContext.")
 
         ctx.used_trials += 1
+        ctx.n_l2_runs += 1
+        node.gain_to_beat = ctx.gain_to_beat(target_id)
         ok_run, l2_info = ctx.l2_verifier(ctx.workspace_root, node)
         if not ok_run:
             msg = truncate_traceback(str(l2_info.get("message", "L2 proxy training failed.")))
-            tag_str = str(l2_info.get("failure_tag", FailureTag.L1_NAN_BUDGET.value))
-            tag = FailureTag(tag_str) if tag_str in FailureTag._value2member_map_ else FailureTag.L1_NAN_BUDGET
+            tag = _tag_of(l2_info.get("failure_tag"), FailureTag.L1_NAN_BUDGET)
             node.failure_tag = tag.value
             return _fail(ctx, "L2_RUN_FAILED", msg, failure_tag=tag, extra={"details": l2_info})
 
-        metrics = l2_info.get("metrics", {})
-        delta_gain = float(l2_info.get("delta_gain", 0.0))
-        node.l2_metrics = metrics
-        node.delta_gain = delta_gain
-        significant = delta_gain > ctx.significance_delta
-        if not significant:
-            node.failure_tag = FailureTag.NO_SIGNIFICANT_GAIN.value
-        else:
-            node.failure_tag = None
-
-        # A single board that got worse behind a positive weighted gain must stay visible.
-        guard = {
-            key: l2_info[key]
-            for key in ("regression_guard_triggered", "regressed_boards", "lost_metrics")
-            if l2_info.get(key)
-        }
         return ToolResponse(
             ok=True,
-            result={
-                "exp_id": target_id,
-                "mode": "l2",
-                "metrics": metrics,
-                "delta_gain": delta_gain,
-                "significant_gain": significant,
-                "significance_threshold": ctx.significance_delta,
-                "failure_tag": node.failure_tag,
-                **guard,
-            },
+            result={"exp_id": target_id, "mode": "l2", **_record_l2(ctx, node, l2_info)},
             trajectory_budget=ctx.budget(),
         )
 

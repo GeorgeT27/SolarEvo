@@ -31,5 +31,11 @@ seed: 42
 device: auto
 l2_timeout_s: 600.0
 
+confirm_seeds: 3                # 单种子刷新最优时，自动补跑 seed+1、seed+2，以均值为准；与 noise_seeds 保持一致
+allow_hpo: true                 # 是否提供 verify_and_run(mode='l2_hpo')；每个版本限一次
+hpo_n_trials: 5                 # 单次搜索的训练次数（安装 optuna 用 TPE，否则均匀取点）
+hpo_trial_cost: 1               # 单次搜索消耗的 Trial 数
+hpo_timeout_s: 3000.0           # 单次搜索总时长上限（不含胜者的多种子确认）
+
 runs_root: runs/deepseek_pilot
 keep_mutable: true

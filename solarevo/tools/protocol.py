@@ -28,6 +28,8 @@ class FailureTag(str, Enum):
     L1_NAN_BUDGET = "L1_NAN_BUDGET"
     HYPOTHESIS_MISMATCH = "HYPOTHESIS_MISMATCH"
     NO_SIGNIFICANT_GAIN = "NO_SIGNIFICANT_GAIN"
+    UNCONFIRMED_NOISE = "UNCONFIRMED_NOISE"  # a gain with one seed that did not hold with more
+    BOARD_REGRESSION = "BOARD_REGRESSION"  # a gain that is not accepted because one board got worse
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
 
 

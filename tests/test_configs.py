@@ -39,10 +39,16 @@ class TestConfigTemplates(unittest.TestCase):
     def test_smoke_budget(self) -> None:
         config = EpisodeConfig.from_mapping(_read_file(str(CONFIGS / EPISODES[0])))
         self.assertEqual((config.max_trials, config.max_steps, config.noise_seeds), (2, 20, 1))
+        self.assertEqual((config.confirm_seeds, config.hpo_n_trials), (1, 2))
         self.assertIsNone(config.reasoning_field)
         self.assertTrue(config.enable_sensitivity_probe)
         # The pipeline rejects a warmup that is not shorter than the training.
         self.assertLess(config.l2_overrides["train"]["warmup_steps"], config.max_steps)
+
+    def test_confirmation_uses_the_seeds_of_the_baseline(self) -> None:
+        config = EpisodeConfig.from_mapping(_read_file(str(CONFIGS / EPISODES[1])))
+        self.assertEqual(config.confirm_seeds, config.noise_seeds)
+        self.assertTrue(config.allow_hpo)
 
     def test_batch_template(self) -> None:
         name = str(CONFIGS / "batch_example.yaml")

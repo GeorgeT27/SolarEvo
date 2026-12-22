@@ -59,7 +59,13 @@ def render_lineage_row(node: ExperimentNode, parent_exp_id: Optional[str], *, ex
         brief = brief[: _BRIEF_CHARS - 3] + "..."
     l1 = "pass" if node.l1_passed else "fail" if node.failure_tag else "untested"
     gain = f"{node.delta_gain:+.4f}" if node.delta_gain is not None else "-"
-    cells = [node.exp_id, parent_exp_id or "-", node.action_type, brief, l1, gain, node.failure_tag or "-"]
+    if node.confirmed_multi_seed is not None and node.seed_scores:
+        gain += f" ({len(node.seed_scores)} seed{'s' * (len(node.seed_scores) > 1)})"
+    action = "HPO" if node.trial_kind == "hpo" else node.action_type
+    tags = [node.failure_tag] if node.failure_tag else []
+    if node.hpo_done and node.trial_kind != "hpo":
+        tags.append("hpo_done")
+    cells = [node.exp_id, parent_exp_id or "-", action, brief, l1, gain, ",".join(tags) or "-"]
     if extended:
         cells.insert(6, node.slice_effect or "-")
         cells.insert(3, node.target_region or "-")

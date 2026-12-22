@@ -13,6 +13,8 @@ dependencies = ["numpy", "openai", "pandas", "pyarrow", "PyYAML"]
 [project.optional-dependencies]
 # What the target repository's pipeline needs. Install the torch build that matches the machine's CUDA first.
 train = ["accelerate", "datasets", "einops", "torch", "transformers"]
+# TPE for verify_and_run(mode='l2_hpo'); without it the search tries evenly spread settings.
+hpo = ["optuna>=4"]
 
 [project.scripts]
 solarevo = "solarevo.cli:main"

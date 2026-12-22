@@ -44,6 +44,7 @@ class Trial:
     slices: Mapping[str, float] = field(default_factory=dict)  # change of nRMSE, negative is better
     conflict: Optional[str] = None
     failure: Optional[str] = None
+    kind: str = "arch"  # ExperimentNode.trial_kind
 
 
 @dataclass(frozen=True)
@@ -73,9 +74,11 @@ def collect_trials(ctx: ToolContext, segments: Sequence[Segment], noise: Noise) 
         patches = [node]
         while (parent := ctx.lineage[patches[-1].parent_exp_id or "exp_0"]).parent_exp_id and parent.delta_gain is None:
             patches.append(parent)
-        regions = tuple(dict.fromkeys(Region(patch.target_region) for patch in patches if patch.target_region))
+        # Tuning says nothing about whether changing a region's code pays off, so it counts for none.
+        regions = tuple(dict.fromkeys(Region(patch.target_region) for patch in patches if patch.target_region and patch.trial_kind != "hpo"))
         if node.delta_gain is None:
-            trials[node.exp_id] = Trial(node.exp_id, parent.exp_id, regions, None, failure=segment.failure_tag or node.failure_tag)
+            trials[node.exp_id] = Trial(node.exp_id, parent.exp_id, regions, None,
+                                        failure=segment.failure_tag or node.failure_tag, kind=node.trial_kind)
             continue
         slices = _slice_changes(ctx, node.exp_id, parent.exp_id)
         trials[node.exp_id] = Trial(
@@ -85,6 +88,7 @@ def collect_trials(ctx: ToolContext, segments: Sequence[Segment], noise: Noise) 
             marginal_gain=node.delta_gain - (parent.delta_gain or 0.0),
             slices=slices,
             conflict=_conflict(slices, _board_gains(ctx, node.exp_id, parent.exp_id), noise),
+            kind=node.trial_kind,
         )
     return list(trials.values())
 
@@ -122,6 +126,17 @@ def render_ledger(ledger: Mapping[Region, RegionRecord], significance_delta: flo
     if unexplored:
         lines.append(f"{Status.UNEXPLORED.value}: {', '.join(unexplored)}")
     return "\n".join(lines)
+
+
+def render_hpo(ctx: ToolContext) -> str:
+    """Which versions were tuned and which good ones could still be; "" where tuning is not offered."""
+    if not ctx.allow_hpo or ctx.hpo_tuner is None:
+        return ""
+    done = [node.exp_id for node in ctx.lineage.values() if node.hpo_done and node.trial_kind != "hpo"]
+    strong = [node for node in ctx.lineage.values() if ctx.is_effective(node) and not node.hpo_done]
+    strong.sort(key=lambda node: -(node.delta_gain or 0.0))
+    offers = ", ".join(f"{node.exp_id} {node.delta_gain:+.4f}" for node in strong[:3])
+    return f"HPO ledger (l2_hpo, once per version): tuned {', '.join(done) or 'none'}; untuned with a clear gain {offers or 'none'}."
 
 
 def render_slices(slices: Mapping[str, float]) -> Optional[str]:

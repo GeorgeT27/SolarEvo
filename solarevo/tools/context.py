@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
 
 from .protocol import TrajectoryBudget
 
@@ -27,6 +27,40 @@ class ExperimentNode:
     snapshot_dir: Optional[str] = None
     target_region: Optional[str] = None  # a protocol.Region value
     slice_effect: Optional[str] = None  # e.g. "clear:+0.10,ramp:-1.40", change of nRMSE in % of capacity
+
+    trial_kind: str = "arch"  # "arch": a patch by the model; "hpo": the result of a hyperparameter search
+    hpo_done: bool = False  # this version was tuned, or is the result of tuning
+    gain_to_beat: Optional[float] = None  # set before an L2 run: a larger gain is worth confirming with more seeds
+    seed_scores: Optional[Dict[str, float]] = None  # gain over exp_0 by training seed
+    seed_mean: Optional[float] = None
+    seed_std: Optional[float] = None
+    confirmed_multi_seed: Optional[bool] = None  # None: confirmation is switched off
+    hpo_trials_used: Optional[int] = None
+    hpo_best_params: Optional[Dict[str, Any]] = None
+
+    def telemetry(self) -> Dict[str, Any]:
+        """The record of how this version was made and scored, for the trace. Has no null values."""
+        names = ("trial_kind", *SCORE_FIELDS, *HPO_FIELDS)
+        return {name: value for name in names if (value := getattr(self, name)) is not None}
+
+
+SCORE_FIELDS = ("seed_scores", "seed_mean", "seed_std", "confirmed_multi_seed")
+HPO_FIELDS = ("hpo_trials_used", "hpo_best_params")
+
+
+class HpoSpaceError(ValueError):
+    """The requested search space is not allowed; nothing was trained."""
+
+
+class HpoTuner(Protocol):
+    """A bounded hyperparameter search around one version of the model (``verifiers.l2_hpo_runner``)."""
+
+    def plan(self, workspace_root: Path, node: ExperimentNode, space: Mapping[str, Any]) -> Any:
+        """Check ``space`` for ``node``, the version in the workspace; raises HpoSpaceError."""
+
+    def run(self, workspace_root: Path, node: ExperimentNode, plan: Any) -> Tuple[bool, Dict[str, Any]]:
+        """Search and leave the winner's config in the workspace. ``node`` is the new experiment; the result is
+        that of an L2VerifierFn plus HPO_FIELDS and ``hpo_trials``."""
 
 
 # Callable signatures for pluggable L1 / L2 / L3 verifiers
@@ -63,6 +97,9 @@ class ToolContext:
         l2_verifier: Optional[L2VerifierFn] = None,
         l3_verifier: Optional[L3VerifierFn] = None,
         snapshots_root: Optional[Path | str] = None,
+        allow_hpo: bool = True,
+        hpo_tuner: Optional[HpoTuner] = None,
+        hpo_trial_cost: int = 1,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve()
         self.snapshots_root = (
@@ -86,6 +123,14 @@ class ToolContext:
         self.l1_verifier = l1_verifier
         self.l2_verifier = l2_verifier
         self.l3_verifier = l3_verifier
+        self.allow_hpo = allow_hpo
+        self.hpo_tuner = hpo_tuner
+        self.hpo_trial_cost = hpo_trial_cost
+
+        # Work actually done, for the reward's cost term.
+        self.n_l2_runs = 0
+        self.n_hpo_runs = 0
+        self.hpo_trials_total = 0
 
         self.finished: bool = False
         self.final_exp_id: Optional[str] = None
@@ -113,6 +158,19 @@ class ToolContext:
             l1_retries_used=self.l1_retries_used,
             max_l1_retries=self.max_l1_retries,
         )
+
+    def is_effective(self, node: ExperimentNode) -> bool:
+        """Whether the node's gain counts: beyond the noise and, where confirmation is on, confirmed."""
+        return node.delta_gain is not None and node.delta_gain > self.significance_delta and node.confirmed_multi_seed is not False
+
+    def best_exp_id(self, exclude: Optional[str] = None) -> str:
+        """The effective experiment with the largest gain, or exp_0."""
+        gains = {exp_id: node.delta_gain or 0.0 for exp_id, node in self.lineage.items() if exp_id != exclude and self.is_effective(node)}
+        return max(gains, key=gains.__getitem__) if gains else "exp_0"
+
+    def gain_to_beat(self, exp_id: str) -> float:
+        """What ``exp_id`` has to exceed to replace the best of the other experiments: their gain plus the noise."""
+        return (self.lineage[self.best_exp_id(exclude=exp_id)].delta_gain or 0.0) + self.significance_delta
 
     def resolve_safe_path(self, rel_path: str, *, for_write: bool) -> Tuple[Optional[Path], Optional[str]]:
         """Validate relative path against workspace containment and allowlist prefixes."""

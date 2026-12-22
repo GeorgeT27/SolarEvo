@@ -22,7 +22,7 @@ import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget
+from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget, reward_telemetry
 
 from .messages import compact_json, drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
 from .prompts import NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, PromptContext, render_lineage_row, render_user_prompt
@@ -35,7 +35,7 @@ _TERMINAL_FOLDS = {"finish", "trial_budget_exhausted", "no_tool_call", "max_step
 _L1_FAILURE_CODES = {"AST_SYNTAX_ERROR", "L1_CONTRACT_FAILED", "L1_RETRY_LIMIT_REACHED"}
 _L1_ERROR_CHARS = 300
 _HIDDEN_DETAILS = {"message", "failure_tag", "run_dir", "log_path"}
-_JSON_TYPES = {"string": str, "integer": int}
+_JSON_TYPES = {"string": str, "integer": int, "object": dict}
 
 StepResult = Tuple[List[Dict[str, Any]], Optional["FoldedSegment"], bool, Dict[str, Any]]
 
@@ -53,6 +53,7 @@ class FoldedSegment:
     hypothesis: Optional[str] = None
     failure_tag: Optional[str] = None
     delta_gain: Optional[float] = None
+    telemetry: Dict[str, Any] = field(default_factory=dict)  # ExperimentNode.telemetry() when the segment ended
     external_hints_meta: Optional[Dict[str, Any]] = None  # which hints this segment's prompt contained
     # Sampled ids, one entry per assistant message. In-memory only: ids are tokenizer-specific.
     response_token_ids: List[Optional[List[int]]] = field(default_factory=list)
@@ -70,6 +71,7 @@ class FoldedSegment:
                 "fold_reason": self.fold_reason,
                 "failure_tag": self.failure_tag,
                 "delta_gain": self.delta_gain,
+                **self.telemetry,
                 "external_hints_meta": self.external_hints_meta,
             }
         )
@@ -209,6 +211,7 @@ class SolarEvoEnv:
                 "tools_schema_version": tools_schema_version(self.tools),
                 "segments": [{**segment.to_dict(), **self._labels(segment.exp_id)} for segment in self._segments],
                 "best_exp_id": self._best_exp_id(),
+                **reward_telemetry(self.ctx),
                 "termination_reason": self._termination_reason,
             }
         )
@@ -290,6 +293,9 @@ class SolarEvoEnv:
             target = str(arguments.get("exp_id") or ctx.current_exp_id).strip()
             code = (response.error or {}).get("code")
             if trial_consumed:
+                if arguments.get("mode") == "l2_hpo":  # its result is a new experiment, built on the target
+                    target = ctx.current_exp_id
+                    self._lineage_parents[target] = ctx.lineage[target].parent_exp_id
                 self._trial_exp_id = target
                 return "l2_result"
             if code == "TRIAL_BUDGET_EXHAUSTED":
@@ -409,6 +415,7 @@ class SolarEvoEnv:
             hypothesis=node.hypothesis if node else None,
             failure_tag=failure_tag,
             delta_gain=node.delta_gain if node else None,
+            telemetry=node.telemetry() if node else {},
             external_hints_meta=self._hints_meta,
             response_token_ids=self._token_ids,
         )
@@ -441,15 +448,7 @@ class SolarEvoEnv:
         self._termination_reason = reason
 
     def _best_exp_id(self) -> str:
-        ctx = self.ctx
-        if ctx.final_exp_id:
-            return ctx.final_exp_id
-        gains = {
-            exp_id: node.delta_gain
-            for exp_id, node in ctx.lineage.items()
-            if node.delta_gain is not None and node.delta_gain > ctx.significance_delta
-        }
-        return max(gains, key=gains.__getitem__) if gains else "exp_0"
+        return self.ctx.final_exp_id or self.ctx.best_exp_id()
 
 
 def _summarize_error(message: str) -> str:

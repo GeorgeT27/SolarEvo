@@ -11,6 +11,7 @@ from .atomic_tools import (
 from .context import ExperimentNode, ToolContext
 from .protocol import ActionType, FailureTag, ToolResponse, TrajectoryBudget
 from .schemas import OPENAI_TOOL_SCHEMAS
+from .telemetry import reward_telemetry
 
 __all__ = [
     "ActionType",
@@ -24,6 +25,7 @@ __all__ = [
     "apply_patch",
     "get_diagnosis",
     "read_code",
+    "reward_telemetry",
     "rollback_or_finish",
     "verify_and_run",
 ]

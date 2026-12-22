@@ -21,6 +21,7 @@ from solarevo.runtime.sft_export import episode_to_sft_samples
 from solarevo.tools import ToolContext
 from solarevo.tools.protocol import DIAGNOSIS_SECTIONS
 from solarevo.verifiers.l1_contract import make_l1_verifier
+from solarevo.verifiers.l2_hpo_runner import L2HpoTuner
 from solarevo.verifiers.l2_proxy_runner import L2ProxyConfig, make_l2_verifier, run_l2_proxy
 from solarevo.verifiers.workspace import BaselineCache, BaselineEntry, WorkspaceManager
 
@@ -122,6 +123,48 @@ class TestFullEpisode(unittest.TestCase):
             shrink(ws)
             baseline(ws)
         self.assertEqual(len(baseline_runs), 1)  # the second episode hit the cache
+
+    def test_tuning_and_confirmation_on_the_real_model(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        train = l2.TestRealPipelineSmoke._write_split(self, "train", "2026-05-01", 1)
+        valid = l2.TestRealPipelineSmoke._write_split(self, "valid", "2026-06-01", 4)
+        # A baseline this bad makes every score a gain, so the winner has to be confirmed.
+        baseline = dict.fromkeys(l2.METRICS, 1.0)
+        config = L2ProxyConfig(train_dir=train, valid_dir=valid, max_steps=2, device="cpu", confirm_seeds=2, weights={"ods_short": 1.0},
+                               overrides={"train": {"batch_size": 8, "logging_steps": 1}})
+        manager = WorkspaceManager(l2.TARGET_REPO, self.root / "episodes")
+
+        from solarevo.diagnose import pv_diagnose
+
+        with mock.patch.dict(os.environ, {"OMP_NUM_THREADS": "1"}), manager.session("ep_1") as ws:
+            text = (ws / YAML).read_text(encoding="utf-8").replace("d_model: 256", "d_model: 16").replace("d_ff: 1024", "d_ff: 32")
+            (ws / YAML).write_text(text, encoding="utf-8")
+            ctx = ToolContext(ws, max_trials=2)
+            callback = pv_diagnose.make_l2_diagnosis_callback(ctx, covariates=valid)
+            ctx.hpo_tuner = L2HpoTuner(config, baseline, l1_verifier=make_l1_verifier(), n_trials=2, on_l2_complete=callback,
+                                       pre_run_check=manager.verify_frozen)
+            env = SolarEvoEnv(ctx)
+            env.reset()
+            space = {"train.lr": {"low": 1e-4, "high": 1e-2, "log": True}, "train.weight_decay": [0.0, 0.05], "model.dropout": [0.1, 0.3]}
+            obs, folded, _, _ = env.step(act(verify("l2_hpo", hpo_space=space)))
+            answer = json.loads(obs[0]["content"])
+            self.assertTrue(answer["ok"], answer)
+            result = answer["result"]
+            self.assertEqual((folded.exp_id, result["hpo_trials_used"], len(result["seed_scores"])), ("exp_1", 2, 2))
+            self.assertIn("multi_seed", ctx.diagnoses["exp_1"]["summary"])
+
+            # The upstream pipeline trained the winner with the values that are now in the YAML.
+            best = result["hpo_best_params"]
+            jobs = [json.loads(path.read_text()) for path in ws.glob(".solarevo_l2/exp_1_*/train/trials/trial_00000/config.json")]
+            trained = [(job["train"]["lr"], job["train"]["weight_decay"], job["runtime"]["seed"]) for job in jobs]
+            self.assertEqual(len(trained), 3)
+            self.assertIn((best["train.lr"], best["train.weight_decay"], 43), trained)
+            edited = (ws / YAML).read_text(encoding="utf-8")
+            self.assertIn(f"  dropout: {best['model.dropout']}\n", edited)
+            self.assertIn("# 补充", edited)  # comments survive
+            self.assertNotIn(str(self.root), json.dumps(env.episode_record()))
 
 
 if __name__ == "__main__":

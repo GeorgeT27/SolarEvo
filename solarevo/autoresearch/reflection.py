@@ -29,7 +29,7 @@ def contrast(trials: Sequence[Trial]) -> str:
 
 
 def _describe(trial: Trial) -> str:
-    name = f"{'+'.join(region.value for region in trial.regions) or 'unlabelled'} ({trial.exp_id})"
+    name = f"{'+'.join(region.value for region in trial.regions) or ('HPO' if trial.kind == 'hpo' else 'unlabelled')} ({trial.exp_id})"
     if trial.marginal_gain is None:
         return f"{name} failed: {trial.failure or 'no score'}"
     slices = render_slices(trial.slices)

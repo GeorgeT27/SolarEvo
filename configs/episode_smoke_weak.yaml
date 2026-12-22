@@ -36,5 +36,11 @@ l2_overrides:
   train:
     warmup_steps: 0
 
+confirm_seeds: 1                # 干跑只用单种子；正式产轨用 3
+allow_hpo: true                 # 是否提供 verify_and_run(mode='l2_hpo')
+hpo_n_trials: 2                 # 单次搜索的训练次数（正式默认 5）
+# hpo_trial_cost: 1             # 单次搜索消耗的 Trial 数
+# hpo_timeout_s: 1800.0         # 单次搜索总时长上限；单次训练仍受 l2_timeout_s 限制
+
 runs_root: runs/smoke_weak
 keep_mutable: true

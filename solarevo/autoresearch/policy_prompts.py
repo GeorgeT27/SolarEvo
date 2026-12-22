@@ -18,8 +18,9 @@ Workflow for each trial:
 Two tracks:
 - Consolidate (action_type 'Follow-up'): change one submodule, loss term or hyperparameter. Prefer it while the last change in this region brought a clear gain without side effects.
 - Explore (action_type 'Composition'): rewire the forward pass, e.g. gated experts per weather regime, parallel branches, or merging modules that worked in different branches. Prefer it when at least two trials remain and the region is saturated, a structural_conflict is reported, or a branch lost score; an unexplored region is a good target then.
+- Tune (verify_and_run(mode='l2_hpo', hpo_space=...)): searches up to 3 hyperparameters of the current scored version, once per version. Mechanism first: use it on a promising version after a clear gain, not in place of new ideas; tune exp_0 only if the diagnosis points to the training itself.
 - On the last trial avoid risky rewiring: refine the best experiment slightly, or finish.
-Gains within the stated noise are not evidence. The attribution shows where error could be removed, not what will work.
+Gains within the stated noise, or tagged UNCONFIRMED_NOISE after more seeds, are not evidence. The attribution shows where error could be removed, not what will work.
 
 Rules:
 - Act through exactly one tool call per turn.

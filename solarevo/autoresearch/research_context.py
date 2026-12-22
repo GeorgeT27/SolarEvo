@@ -14,7 +14,7 @@ from solarevo.tools.protocol import diagnosis_sections
 from .attribution import Finding, attribute, render_findings
 from .reflection import contrast
 from .regions import Symptom, infer_region
-from .roi_ledger import Noise, Segment, Status, Trial, build_ledger, collect_trials, render_ledger, render_slices
+from .roi_ledger import Noise, Segment, Status, Trial, build_ledger, collect_trials, render_hpo, render_ledger, render_slices
 
 
 class HintSource(Protocol):
@@ -69,7 +69,7 @@ class ResearchContext:
         if not segments:
             self._start()
         for node in ctx.lineage.values():
-            if node.parent_exp_id and node.target_region is None:
+            if node.parent_exp_id and node.target_region is None and node.trial_kind != "hpo":
                 node.target_region = _classify(ctx, node)
         trials = collect_trials(ctx, segments, self._noise)
         for trial in trials:
@@ -81,6 +81,7 @@ class ResearchContext:
 
     def _render(self, ctx: ToolContext, trials: List[Trial], findings: List[Finding]) -> List[str]:
         notes = [render_findings(ctx.current_exp_id, findings), render_ledger(build_ledger(trials, self._noise.gain), self._noise.gain)]
+        notes.append(render_hpo(ctx))
         conflicts = [trial for trial in trials if trial.conflict]
         if conflicts:
             last = conflicts[-1]
@@ -128,6 +129,8 @@ class ResearchContext:
 
     def _reason(self, trials: List[Trial]) -> Optional[str]:
         last = trials[-1]
+        if last.kind == "hpo":
+            return None  # papers are about changes of the model
         if last.conflict:
             return "structural_conflict"
         ledger = build_ledger(trials, self._noise.gain)
@@ -154,7 +157,7 @@ def hint_credits(ctx: ToolContext, segments: Sequence[Segment], noise: Noise) ->
     for trial in collect_trials(ctx, segments, noise):
         meta = shown.get(trial.exp_id)
         items = [item for item in (meta or {}).get("items", []) if item.get("id")]
-        if trial.marginal_gain is None or not items:
+        if trial.marginal_gain is None or not items or trial.kind == "hpo":
             continue
         gain = trial.marginal_gain if abs(trial.marginal_gain) > noise.gain else 0.0
         summary = " ".join(ctx.lineage[trial.exp_id].hypothesis.split())[:300] if gain > 0 else ""

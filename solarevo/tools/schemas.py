@@ -9,6 +9,8 @@ from typing import Any, Dict, List
 
 from .protocol import DIAGNOSIS_SECTIONS, Region
 
+MAX_HPO_DIMENSIONS = 3
+
 OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
@@ -132,6 +134,8 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "Verify and execute the current experiment inside the isolated sandbox. "
                 "mode='l1' runs fast (1-2s) AST + M6 contract forward/backward shape & NaN checks; "
                 "mode='l2' runs short-epoch proxy training (requires L1 pass first) and returns ODS/Nanwang 4-board scores; "
+                "mode='l2_hpo' tunes up to 3 hyperparameters of the current, already scored experiment with a few "
+                "proxy trainings and adds the best setting as a new experiment; once per version, for one trial; "
                 "mode='l3' runs full evaluation (disabled during fast RL rollout)."
             ),
             "parameters": {
@@ -140,12 +144,38 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "properties": {
                     "mode": {
                         "type": "string",
-                        "enum": ["l1", "l2", "l3"],
+                        "enum": ["l1", "l2", "l2_hpo", "l3"],
                         "description": "Verification fidelity level.",
                     },
                     "exp_id": {
                         "type": "string",
                         "description": "Optional experiment ID to verify; defaults to current active experiment.",
+                    },
+                    "hpo_space": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": MAX_HPO_DIMENSIONS,
+                        "description": (
+                            "Only for mode='l2_hpo': hyperparameter -> list of choices, or range {low, high, type, log}. "
+                            "Names: train.lr, train.weight_decay, train.grad_clip, train.pct_start, or model.<name> for "
+                            "a value the model code reads from the 'model' section of its config."
+                        ),
+                        "additionalProperties": {
+                            "anyOf": [
+                                {"type": "array", "minItems": 2, "maxItems": 8},
+                                {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "properties": {
+                                        "low": {"type": "number"},
+                                        "high": {"type": "number"},
+                                        "type": {"type": "string", "enum": ["float", "int"]},
+                                        "log": {"type": "boolean"},
+                                    },
+                                    "required": ["low", "high"],
+                                },
+                            ]
+                        },
                     },
                 },
                 "required": ["mode"],
