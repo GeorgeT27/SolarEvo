@@ -188,7 +188,7 @@ class TestConfig(CliCase):
         self.assertEqual((l2.epochs, l2.max_steps, l2.seed, l2.timeout_s), (1.5, None, 7, 60))
         self.assertEqual((l2.cuda_visible_devices, l2.overrides), ("3", {"train": {"logging_steps": 1}}))
         record = self.records()[0]
-        self.assertEqual((record["station_id"], record["split_group"]), ("s9", "dev"))
+        self.assertEqual((record["station_id"], record["split_group"], record["base_model"]), ("s9", "dev", "m6"))
         budget = json.loads(record["segments"][0]["messages"][3]["content"])["trajectory_budget"]
         self.assertEqual(budget["max_trials"], 2)
 

@@ -321,6 +321,7 @@ def run_episode(
         system_prompt = POLICIES[config.policy]
         metadata = {
             "episode_id": episode_id,
+            "base_model": config.base_model,
             "station_id": config.station_id,
             "split_group": config.split_group,
             "policy": config.policy,

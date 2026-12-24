@@ -7,6 +7,7 @@ Lightweight, white-box Auto-Research harness (`tsa_lite`) for photovoltaic forec
 - [01_PHASE1_DESIGN_SPEC.md](doc/01_PHASE1_DESIGN_SPEC.md) — Detailed Phase 1 engineering spec (completed 5 atomic tools + upcoming L1/L2 verifiers, `pv_diagnose`, State-Folding `runner`, and `trace.jsonl` schema).
 - [03_AUTORESEARCH_POLICY_SPEC.md](doc/03_AUTORESEARCH_POLICY_SPEC.md) — Error attribution, region ledger, dual-track policy, paper cards and experience stripping.
 - [02_PHASE2_TO_4_ROADMAP.md](doc/02_PHASE2_TO_4_ROADMAP.md) — Phase 2 (`PV-AutoRes-Bench`), Phase 3 (SGPO + Experience Stripping), and Phase 4 (`Qwen3-8B` SFT/DPO + Fold/ReSum-GRPO).
+- [05_L2_CALIBRATION_L3_FILTER_DESIGN.md](doc/05_L2_CALIBRATION_L3_FILTER_DESIGN.md) — Offline L2 budget calibration per model (`calibrate-l2`) and L3 review of traces before SFT export (`verify-l3`).
 
 ## Usage
 ```bash
@@ -22,6 +23,12 @@ solarevo export-sft runs/trace.jsonl sft.jsonl
 solarevo check-paper-kb cards/
 solarevo run --config episode.yaml --paper-kb cards/ --enable-sensitivity-probe
 solarevo run --config episode.yaml --policy base
+
+# offline, one model at a time: choose the L2 budget before collecting traces, review the traces with L3 afterwards
+solarevo calibrate-l2 --config configs/calibrate_m6_example.yaml --workers 2 --gpus 0,1
+solarevo verify-l3 --trace runs/trace.jsonl --base-model m6 --target-repo ../NextGenPVForecast --artifacts-root runs \
+  --manifest tasks.yaml --l3-epochs 30 --l3-timeout-s 14400 --out runs/l3_verdicts.jsonl
+solarevo export-sft runs/trace.jsonl sft.jsonl --l3-verdicts runs/l3_verdicts.jsonl
 ```
 ```yaml
 # tasks.yaml; an episode.yaml has the same keys at the top level (all of them: EpisodeConfig in solarevo/episode.py)

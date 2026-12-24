@@ -1,4 +1,5 @@
-"""Command line of SolarEvo: ``solarevo run | batch | check-env | build-paper-kb | check-paper-kb | export-sft``.
+"""Command line of SolarEvo: ``solarevo run | batch | check-env | build-paper-kb | check-paper-kb | export-sft |
+calibrate-l2 | verify-l3``.
 
 Only parses arguments and prints; the work is in ``solarevo.episode`` and ``solarevo.check_env``.
 Results go to stdout as one JSON object per line, progress and errors to stderr.
@@ -27,8 +28,12 @@ from solarevo.paper_rag.hints import estimate_tokens
 from solarevo.paper_rag.outcomes import OUTCOME_MODES, OUTCOMES_FILE, OutcomeLedger
 from solarevo.paper_rag.queries import rule_queries
 from solarevo.paper_rag.store import PaperKB, build_kb, is_paper_kb
-from solarevo.runtime.sft_export import REASONING_MODES, add_hint_arguments, convert_trace_file
+from solarevo.runtime.sft_export import REASONING_MODES, add_hint_arguments, add_verdict_arguments, convert_trace_file, verdict_options
 from solarevo.runtime.trace_logger import mask_secrets
+from solarevo.verifiers.l2_calibration import CalibrationConfig, CalibrationError, calibrate, summary, with_overrides
+from solarevo.verifiers.l3_filter import DataSource, L3FilterConfig, verify_l3
+from solarevo.verifiers.offline_runs import Budget
+from solarevo.verifiers.workspace import DEFAULT_FROZEN_DIRS
 
 
 class _Terminated(BaseException):
@@ -70,6 +75,40 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("output")
     export.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
     add_hint_arguments(export)
+    add_verdict_arguments(export)
+
+    calibration = commands.add_parser("calibrate-l2", help="offline: find the shortest L2 budget that ranks variants of one model like L3")
+    calibration.add_argument("--config", required=True, help="calibration settings, YAML or JSON; options below override it")
+    calibration.add_argument("--base-model", help="the one model to calibrate")
+    calibration.add_argument("--workers", type=int, help="trainings at the same time")
+    calibration.add_argument("--gpus", help="spread trainings over these devices, e.g. 0,1")
+    calibration.add_argument("--out", help="results go to <out>/<base-model>/ (default: runs/calibration)")
+
+    verify = commands.add_parser("verify-l3", help="offline: train the best experiment of each traced episode in full and judge its L2 gain")
+    verify.add_argument("--trace", required=True)
+    verify.add_argument("--base-model", required=True, help="the one model to verify; episodes of others are skipped")
+    verify.add_argument("--strict-base-model", action="store_true", help="fail on episodes of other models instead")
+    verify.add_argument("--target-repo", required=True)
+    verify.add_argument("--artifacts-root", required=True, help="runs_root of the episodes, which hold artifacts/exp_<base-model>")
+    verify.add_argument("--manifest", help="the batch manifest, for traces of several stations; or give the next three options")
+    verify.add_argument("--train-dir")
+    verify.add_argument("--valid-dir")
+    verify.add_argument("--station-id", help="the station of --train-dir; episodes of others are skipped")
+    length = verify.add_mutually_exclusive_group(required=True)
+    length.add_argument("--l3-epochs", type=float, help="length of an L3 training")
+    length.add_argument("--l3-max-steps", type=int, help="length of an L3 training in optimizer steps")
+    verify.add_argument("--l3-timeout-s", type=float, required=True, help="limit of each training")
+    verify.add_argument("--l3-overrides", help='JSON with schedule settings, e.g. \'{"train": {"pct_start": 0.2}}\'')
+    verify.add_argument("--l3-noise-seeds", type=int, default=3, help="seeds of exp_0 to measure the L3 noise with (default: 3)")
+    verify.add_argument("--l3-confirm-seeds", type=int, default=1, help="seeds for results that noise could change (default: 1, no confirmation)")
+    verify.add_argument("--noise-delta", type=float, default=0.002, help="smallest gain that counts (default: 0.002)")
+    verify.add_argument("--seed", type=int, default=42)
+    verify.add_argument("--device", default="auto")
+    verify.add_argument("--frozen-dirs", help=f"comma-separated, instead of {','.join(DEFAULT_FROZEN_DIRS)}; m4 also needs forecast_backbones/m8")
+    verify.add_argument("--cache-dir", help="L3 baseline cache (default: l3_baseline_cache next to --out)")
+    verify.add_argument("--workers", type=int, default=1, help="trainings at the same time")
+    verify.add_argument("--gpus", help="spread trainings over these devices, e.g. 0,1")
+    verify.add_argument("--out", required=True, help="verdicts, JSON lines; an existing file is continued")
     return parser
 
 
@@ -112,7 +151,7 @@ def main(argv: Optional[Sequence[str]] = None, *, components: Components = Compo
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     logging.getLogger("solarevo").setLevel(logging.INFO)
     command = {"run": _run, "batch": _batch, "check-env": _check_env, "build-paper-kb": _build_paper_kb, "check-paper-kb": _check_paper_kb,
-               "export-sft": _export_sft}[args.command]
+               "export-sft": _export_sft, "calibrate-l2": _calibrate_l2, "verify-l3": _verify_l3}[args.command]
     try:
         with _sigterm_as_exception():
             return command(args, components)
@@ -228,14 +267,76 @@ def _export_sft(args: argparse.Namespace, components: Components) -> int:
     if output.exists() and output.samefile(trace):
         raise ConfigError("The output would overwrite the trace")
     try:
+        verdicts = verdict_options(args)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    if verdicts and output.exists() and output.samefile(verdicts["l3_verdicts"]):
+        raise ConfigError("The output would overwrite the verdicts")
+    try:
         count = convert_trace_file(
-            trace, output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints, hint_leaks=args.hint_leaks
+            trace, output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints, hint_leaks=args.hint_leaks, **verdicts
         )
     except (OSError, ValueError, KeyError) as exc:
         _error(f"{type(exc).__name__}: {exc}")
         return 1
     print(f"Wrote {count} samples to {output}")
     return 0
+
+
+def _calibrate_l2(args: argparse.Namespace, components: Components) -> int:
+    values = with_overrides(_read_file(args.config), base_model=args.base_model, workers=args.workers, gpus=args.gpus, out=args.out)
+    config = CalibrationConfig.from_mapping(values)
+    try:
+        report = calibrate(config, l1_verifier=components.make_l1_verifier())
+    except CalibrationError as exc:
+        _error(str(exc))
+        return 1
+    _print(summary(config, report))
+    if report["suggested_episode_snippet"]:
+        print(f"\n# for configs/episode_{config.base_model}_*.yaml\n{report['suggested_episode_snippet']}", file=sys.stderr)
+    return 0
+
+
+def _verify_l3(args: argparse.Namespace, components: Components) -> int:
+    by_hand = (args.train_dir, args.valid_dir, args.station_id)
+    if args.manifest and any(by_hand) or not args.manifest and not all(by_hand):
+        raise ConfigError("Give either --manifest, or all of --train-dir, --valid-dir and --station-id")
+    if args.manifest:
+        episodes = [episode for episode in _read_manifest(args.manifest, {}, check=False) if episode.base_model == args.base_model]
+        sources = [DataSource(episode.station_id, episode.train_dir, episode.valid_dir, episode.episode_id) for episode in episodes]
+    else:
+        sources = [DataSource(args.station_id, _absolute(args.train_dir), _absolute(args.valid_dir))]
+    try:
+        overrides = json.loads(args.l3_overrides) if args.l3_overrides else None
+    except ValueError as exc:
+        raise ConfigError(f"--l3-overrides is not JSON: {exc}") from exc
+    budget = {"epochs": args.l3_epochs, "max_steps": args.l3_max_steps, "timeout_s": args.l3_timeout_s, "overrides": overrides}
+    totals = verify_l3(L3FilterConfig(
+        trace=Path(args.trace),
+        base_model=args.base_model,
+        target_repo=Path(_absolute(args.target_repo)),
+        artifacts_root=Path(_absolute(args.artifacts_root)),
+        out=Path(_absolute(args.out)),
+        budget=Budget.from_mapping(budget, "The L3 budget", "l3"),
+        sources=tuple(sources),
+        skip_other_stations=not args.manifest,
+        noise_delta=args.noise_delta,
+        noise_seeds=args.l3_noise_seeds,
+        confirm_seeds=args.l3_confirm_seeds,
+        seed=args.seed,
+        device=args.device,
+        frozen_dirs=tuple(name.strip() for name in args.frozen_dirs.split(",") if name.strip()) if args.frozen_dirs else DEFAULT_FROZEN_DIRS,
+        cache_dir=Path(_absolute(args.cache_dir)) if args.cache_dir else None,
+        strict_base_model=args.strict_base_model,
+        workers=args.workers,
+        gpus=tuple(parse_gpus(args.gpus)) if args.gpus else (),
+    ), on_verdict=_print)
+    _print(totals)
+    return 1 if {"missing_artifact", "baseline_failed"} & set(totals["skipped"]) else 0
+
+
+def _absolute(name: str) -> str:
+    return str(Path(name).expanduser().absolute())
 
 
 # -- input and output ------------------------------------------------------------------------------
@@ -262,7 +363,7 @@ def _read_file(name: str) -> Any:
         raise ConfigError(f"Cannot read {name}: {exc}") from exc
 
 
-def _read_manifest(name: str, overrides: Mapping[str, Any]) -> List[EpisodeConfig]:
+def _read_manifest(name: str, overrides: Mapping[str, Any], check: bool = True) -> List[EpisodeConfig]:
     """All episodes, checked: a typo in the last one must not surface after hours."""
     content = _read_file(name)
     manifest = {"episodes": content} if isinstance(content, list) else content
@@ -275,7 +376,8 @@ def _read_manifest(name: str, overrides: Mapping[str, Any]) -> List[EpisodeConfi
     for number, episode in enumerate(episodes, 1):
         try:
             config = EpisodeConfig.from_mapping({**defaults, **(episode or {}), **overrides})
-            config.validate()
+            if check:
+                config.validate()
         except (ConfigError, TypeError) as exc:
             raise ConfigError(f"{name}, episode {number}: {exc}") from exc
         configs.append(config)

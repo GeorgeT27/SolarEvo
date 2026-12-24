@@ -26,7 +26,7 @@ class TestConfigTemplates(unittest.TestCase):
         self.paths = {"target_repo": str(root / "repo"), "train_dir": str(root / "data"), "valid_dir": str(root / "data")}
 
     def test_every_template_is_covered(self) -> None:
-        self.assertEqual({path.name for path in CONFIGS.glob("*.yaml")}, {*EPISODES, "batch_example.yaml"})
+        self.assertEqual({path.name for path in CONFIGS.glob("*.yaml")}, {*EPISODES, "batch_example.yaml", "calibrate_m6_example.yaml"})  # the last: test_l2_calibration.py
 
     def test_episode_templates(self) -> None:
         for name in EPISODES:

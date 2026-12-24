@@ -1,0 +1,53 @@
+# 单模型 L2/L3 保真度标定：solarevo calibrate-l2 --config configs/calibrate_m6_example.yaml --workers 2 --gpus 0,1
+# 每次只标定一个 base_model；换模型请改 base_model 与 candidates 后重跑，结果按模型分目录存放。
+# 中断后用同一命令重跑即可续跑；改了某一档位或候选，只重跑受影响的组合。
+# 相对路径以执行 solarevo 时的当前目录为准（请在 SolarEvo 仓库根目录运行），与本文件位置无关。
+# Linux 区分大小写：target_repo 须与本机 checkout 目录名一致。
+target_repo: ../NextGenPVForecast
+base_model: m6
+train_dir: /path/to/pv_data/station_01/train
+valid_dir: /path/to/pv_data/station_01/valid
+station_id: station_01
+# frozen_dirs: [pipelines, interfaces, docs, eval_shell, train_shell, forecast_backbones/m8]   # 仅 m4 等依赖其他模型目录时需要
+
+device: auto
+seed: 42
+noise_delta: 0.002              # L3 差距不超过它的候选对不参与两两胜率
+
+# 每档 epochs 与 max_steps 二选一。overrides 只允许 train.warmup_steps / warmup_ratio / pct_start：
+# 学习率等其他设置会覆盖候选自己的 YAML，因此会被拒绝。
+# m6 使用 OneCycle，学习率周期会随训练长度自动缩放；要调的是 pct_start，不能设置非零 warmup。
+l2_budgets:
+  - {name: ep3, epochs: 3, timeout_s: 1200}
+  - {name: ep5, epochs: 5, timeout_s: 1800}
+  - {name: ep5_fast_rise, epochs: 5, timeout_s: 1800, overrides: {train: {pct_start: 0.15}}}
+  - {name: ep8, epochs: 8, timeout_s: 3000}
+
+# L3 固定用最终 checkpoint 评分且不早停。请先把 candidates 设为 [] 跑一次，
+# 看 exp_0 的分数从哪个 epoch 起走平，再定这里的长度；30 只是占位值。
+l3_budget: {name: l3, epochs: 30, timeout_s: 14400}
+
+# 建议 10~15 个，覆盖好/中/差；exp_0 自动加入。config_overrides 使用模型自身 YAML 的键名，写错键名会报错。
+# 前期实验留下的代码可用 code_dir 引用，目录名必须是 exp_m6：
+#   - {id: moe_head, tier: good, code_dir: runs/deepseek_pilot/<episode_id>/artifacts/exp_m6}
+candidates:
+  - {id: lr_x3, tier: neutral, config_overrides: {optimization: {learning_rate: 0.0003}}}
+  - {id: lr_x10, tier: bad, config_overrides: {optimization: {learning_rate: 0.001}}}
+  - {id: lr_div10, tier: bad, config_overrides: {optimization: {learning_rate: 0.00001}}}
+  - {id: dropout_10, tier: good, config_overrides: {model: {dropout: 0.1}}}
+  - {id: dropout_60, tier: bad, config_overrides: {model: {dropout: 0.6}}}
+  - {id: layers_2, tier: neutral, config_overrides: {model: {e_layers: 2}}}
+  - {id: layers_6, tier: good, config_overrides: {model: {e_layers: 6}}}
+  - {id: heads_8, tier: neutral, config_overrides: {model: {n_heads: 8}}}
+  - {id: ff_512, tier: neutral, config_overrides: {model: {d_ff: 512}}}
+  - {id: ff_2048, tier: neutral, config_overrides: {model: {d_ff: 2048}}}
+
+run_l1_preflight: true          # 训练前先用 L1 过滤损坏的候选
+top_k: 3
+min_spearman: 0.75
+min_pairwise: 0.85
+min_candidates: 6               # 含 exp_0；证据不足时不推荐档位
+min_comparable_pairs: 10
+
+out: runs/calibration           # 写入 <out>/m6/runs.jsonl 与 report.json
+workers: 1

@@ -16,7 +16,7 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 from solarevo.tools import OPENAI_TOOL_SCHEMAS
 
@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 REASONING_MODES = ("think", "field", "drop")
 HINT_LEAK_MODES = ("drop", "keep")
+L3_VERDICTS = ("confirmed", "proxy_overfit", "neutral", "failed")  # of solarevo.verifiers.l3_filter
 # Older schemas that only lack optional arguments: every call recorded with them is valid today.
 _COMPATIBLE_SCHEMA_VERSIONS = {
     "sha256:1dc26234599001bb",  # before apply_patch(target_region)
@@ -109,20 +110,34 @@ def convert_trace_file(
     reasoning_mode: str = "think",
     strip_external_hints: bool = True,
     hint_leaks: str = "drop",
+    l3_verdicts: Optional[Union[str, Path]] = None,
+    allowed_verdicts: Sequence[str] = ("confirmed",),
 ) -> int:
     """Convert a trace.jsonl file and return the number of samples written.
 
     See ``episode_to_sft_samples`` for the options. Samples dropped for citing hints are logged.
+    With ``l3_verdicts``, a file of ``solarevo verify-l3``, only episodes with an allowed verdict are kept;
+    those without any verdict are left out.
     """
+    if unknown := sorted(set(allowed_verdicts) - set(L3_VERDICTS)):
+        raise ValueError(f"Unknown verdicts {unknown}; choose from {L3_VERDICTS}")
+    verdicts = None if l3_verdicts is None else read_verdicts(l3_verdicts)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    count = leaking = 0
+    count = leaking = rejected = unjudged = 0
     with Path(trace_path).open(encoding="utf-8") as source, output.open("w", encoding="utf-8") as sink:
         for line in source:
             if not line.strip():
                 continue
+            episode = json.loads(line)
+            if verdicts is not None:
+                verdict = verdicts.get(episode.get("episode_id"), {}).get("verdict")
+                if verdict not in allowed_verdicts:
+                    rejected += verdict is not None
+                    unjudged += verdict is None
+                    continue
             samples = episode_to_sft_samples(
-                json.loads(line), reasoning_mode=reasoning_mode, strip_external_hints=strip_external_hints, hint_leaks="keep"
+                episode, reasoning_mode=reasoning_mode, strip_external_hints=strip_external_hints, hint_leaks="keep"
             )
             for sample in samples:
                 if hint_leaks == "drop" and "hint_leaks" in sample["metadata"]:
@@ -132,7 +147,25 @@ def convert_trace_file(
                 count += 1
     if leaking:
         logger.warning("Left out %d of %d samples that refer to the external hints", leaking, leaking + count)
+    if rejected or unjudged:
+        logger.warning("Left out %d episodes by their L3 verdict and %d without one", rejected, unjudged)
     return count
+
+
+def read_verdicts(path: Union[str, Path]) -> Dict[str, Dict[str, Any]]:
+    """The last L3 verdict of each episode. A line cut off by a crash is skipped."""
+    verdicts: Dict[str, Dict[str, Any]] = {}
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+            if record["verdict"] not in L3_VERDICTS:
+                raise ValueError(record["verdict"])
+            verdicts[record["episode_id"]] = record
+        except (ValueError, KeyError, TypeError):
+            logger.warning("%s, line %d is not a verdict and was ignored", path, number)
+    return verdicts
 
 
 def _model_text(messages: List[Dict[str, Any]]) -> str:
@@ -189,15 +222,40 @@ def add_hint_arguments(parser: argparse.ArgumentParser) -> None:
                         help="samples that still refer to them (default: leave out)")
 
 
+def add_verdict_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--l3-verdicts", help="output of `solarevo verify-l3`: export only episodes with an allowed verdict")
+    parser.add_argument("--allowed-verdicts", help=f"comma-separated, of {', '.join(L3_VERDICTS)} (default: confirmed)")
+
+
+def verdict_options(args: argparse.Namespace) -> Dict[str, Any]:
+    """The arguments above for ``convert_trace_file``. Raises ValueError if they make no sense."""
+    if args.l3_verdicts is None:
+        if args.allowed_verdicts is not None:
+            raise ValueError("--allowed-verdicts needs --l3-verdicts")
+        return {}
+    if not Path(args.l3_verdicts).is_file():
+        raise ValueError(f"No such file: {args.l3_verdicts}")
+    allowed = [name.strip() for name in (args.allowed_verdicts or "confirmed").split(",") if name.strip()]
+    if not allowed or set(allowed) - set(L3_VERDICTS):
+        raise ValueError(f"--allowed-verdicts must be of {', '.join(L3_VERDICTS)}, got {args.allowed_verdicts!r}")
+    return {"l3_verdicts": args.l3_verdicts, "allowed_verdicts": allowed}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export trace.jsonl segments as Qwen SFT samples.")
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
     add_hint_arguments(parser)
+    add_verdict_arguments(parser)
     args = parser.parse_args()
+    try:
+        verdicts = verdict_options(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     count = convert_trace_file(
-        args.trace, args.output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints, hint_leaks=args.hint_leaks
+        args.trace, args.output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints,
+        hint_leaks=args.hint_leaks, **verdicts
     )
     print(f"Wrote {count} samples to {args.output}")
 
