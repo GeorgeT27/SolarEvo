@@ -1,0 +1,38 @@
+target_repo: ../NextGenPVForecast
+base_model: m6
+train_dir: ../NextGenPVForecast/dataset/mock_m6/train
+valid_dir: ../NextGenPVForecast/dataset/mock_m6/valid
+station_id: mock_all
+split_group: held_in
+
+model: gemini-flash-lite-pseudo
+base_url: http://127.0.0.1:18765/v1
+api_key_env: OPENAI_API_KEY
+reasoning_field: reasoning_content
+request_params:
+  temperature: 0.2
+  max_tokens: 2048
+  timeout: 600
+
+max_trials: 2
+max_l1_retries: 2
+max_turns: 25
+policy: dual_track
+enable_sensitivity_probe: true
+noise_seeds: 1
+significance_delta: 0.002
+
+max_steps: 20
+seed: 42
+device: auto
+l2_timeout_s: 300.0
+l2_overrides:
+  train:
+    warmup_steps: 0
+
+confirm_seeds: 1
+allow_hpo: true
+hpo_n_trials: 2
+
+runs_root: runs/mock_m6_audit
+keep_mutable: true
