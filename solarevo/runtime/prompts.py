@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from solarevo.tools import ExperimentNode, TrajectoryBudget
+from solarevo.tools.atomic_tools import describe_files
 from solarevo.tools.protocol import diagnosis_sections
 
 from .external_hints import ExternalHints, neutralize_markers, wrap_block
@@ -29,7 +30,7 @@ Workflow for each trial:
 
 Rules:
 - Act through exactly one tool call per turn.
-- Only files under forecast_backbones/exp_*/ are writable; pipelines and evaluation code are frozen.
+- Only files in the model directory given in the user message are writable; pipelines and evaluation code are frozen.
 - After every trial the conversation is reset. Only the lineage table carries over, so make each hypothesis self-explanatory.
 - Do not repeat a hypothesis that the lineage table already shows as failed.
 """
@@ -80,6 +81,8 @@ def render_user_prompt(
     budget: TrajectoryBudget,
     restore_note: Optional[str] = None,
     context: PromptContext = PromptContext(),
+    model_dir: Optional[str] = None,
+    files: Sequence[Tuple[str, int]] = (),
 ) -> str:
     parts = []
     if baseline_diagnosis:
@@ -93,11 +96,14 @@ def render_user_prompt(
     header = EXTENDED_LINEAGE_HEADER if context.extended_lineage else LINEAGE_HEADER
     parts.append("Lineage table:\n" + "\n".join([header, *lineage_rows]))
     parts.extend(context.notes)
+    if model_dir:
+        listing = "\n".join(f"- {line}" for line in describe_files(files))
+        parts.append(f"Model directory, the only writable one: {model_dir}\nIts files; use these paths as they are:\n{listing}")
     parts = [neutralize_markers(part) for part in parts]
     if context.external_hints:
         parts.append(wrap_block(context.external_hints.text))
     parts.append(
-        f"Workspace is at {current_exp_id}. Trials remaining: {budget.remaining_trials}/{budget.max_trials}."
+        f"Current code version: {current_exp_id} (an experiment ID, not a directory). Trials remaining: {budget.remaining_trials}/{budget.max_trials}."
     )
     if restore_note:
         parts.append(neutralize_markers(restore_note))

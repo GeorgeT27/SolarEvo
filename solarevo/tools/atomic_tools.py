@@ -13,10 +13,11 @@ from __future__ import annotations
 import ast
 import difflib
 import json
-from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+import os
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .context import SCORE_FIELDS, ExperimentNode, HpoSpaceError, ToolContext
+from .context import CONFIG_FILE, SCORE_FIELDS, ExperimentNode, HpoSpaceError, ToolContext
 from .protocol import (
     DIAGNOSIS_SECTIONS,
     ActionType,
@@ -29,6 +30,7 @@ from .protocol import (
 from .schemas import OPENAI_TOOL_SCHEMAS
 
 MAX_READ_LINES = 120
+MAX_LISTED_FILES = 40
 
 
 def _fail(
@@ -47,6 +49,54 @@ def _fail(
         failure_tag=failure_tag.value,
         trajectory_budget=ctx.budget(),
     )
+
+
+def describe_files(files: Sequence[Tuple[str, int]]) -> List[str]:
+    """One entry per file, for prompts and errors; long lists are cut."""
+    shown = [f"{path} ({lines} lines)" for path, lines in files[:MAX_LISTED_FILES]]
+    return shown + ([f"... and {len(files) - MAX_LISTED_FILES} more"] if len(files) > MAX_LISTED_FILES else [])
+
+
+def _similar(wanted: str, files: Sequence[Tuple[str, int]]) -> List[str]:
+    """Up to three files whose names resemble that of ``wanted``, the best first."""
+    guess = PurePosixPath(wanted.lower())
+    name, stem = guess.name, guess.stem
+    yaml = (".yaml", ".yml")
+    kind = yaml if guess.suffix in yaml else (guess.suffix,) if guess.suffix in (".py", ".md") else None
+
+    def score(path: str) -> float:
+        other = PurePosixPath(path)
+        if kind and other.suffix not in kind:
+            return 0.0
+        if len(guess.parts) > 1 and PurePosixPath(path.lower()).parts[-2:] == guess.parts[-2:]:
+            return 4.0
+        if kind == yaml and stem.startswith("config") and path.endswith(f"/{CONFIG_FILE}"):
+            return 3.0  # the one that training reads, whatever other config.yaml there is
+        if other.name.lower() == name:
+            return 2.0
+        contained = len(stem) >= 4 and stem in other.stem.lower()
+        return max(0.9 * contained, difflib.SequenceMatcher(None, stem, other.stem.lower()).ratio())
+
+    ranked = sorted(((score(path), path) for path, _ in files), key=lambda item: -item[0])
+    return [path for value, path in ranked if value >= 0.75][:3]
+
+
+def _fail_path(ctx: ToolContext, code: str, message: str, path: str) -> ToolResponse:
+    """A wrong path is answered with the right ones: there is no tool to list files."""
+    cleaned = path.strip().replace("\\", "/")
+    top = cleaned.split("/", 1)[0] + "/"
+    readable = [prefix for prefix in ctx.read_allow_prefixes if prefix == top != "forecast_backbones/"]
+    directory = readable[0] if code == "FILE_NOT_FOUND" and readable else ctx.model_dir
+    files = ctx.list_files(directory) if directory else []
+    extra: Dict[str, Any] = {"model_dir": ctx.model_dir} if ctx.model_dir else {}
+    # An existing file was not mistyped, it is off limits. Nothing is said about files outside the workspace.
+    target = os.path.realpath(ctx.workspace_root / cleaned)
+    if not (target.startswith(f"{ctx.workspace_root}{os.sep}") and os.path.isfile(target)):
+        if similar := _similar(cleaned, files):
+            extra["did_you_mean"] = similar
+    if files:
+        extra["files"] = describe_files(files)
+    return _fail(ctx, code, message, extra=extra)
 
 
 def get_diagnosis(ctx: ToolContext, *, exp_id: str, section: str = "summary") -> ToolResponse:
@@ -93,9 +143,9 @@ def read_code(ctx: ToolContext, *, path: str, start_line: int, end_line: int) ->
 
     resolved, err_msg = ctx.resolve_safe_path(path, for_write=False)
     if err_msg or resolved is None:
-        return _fail(ctx, "READ_FORBIDDEN", err_msg or "Invalid path.")
+        return _fail_path(ctx, "READ_FORBIDDEN", err_msg or "Invalid path.", path)
     if not resolved.exists() or not resolved.is_file():
-        return _fail(ctx, "FILE_NOT_FOUND", f"File does not exist: {path}")
+        return _fail_path(ctx, "FILE_NOT_FOUND", f"File does not exist: {path}", path)
 
     lines = resolved.read_text(encoding="utf-8").splitlines()
     total_lines = len(lines)
@@ -148,13 +198,13 @@ def apply_patch(
 
     resolved, err_msg = ctx.resolve_safe_path(file_path, for_write=True)
     if err_msg or resolved is None:
-        return _fail(ctx, "WRITE_FORBIDDEN", err_msg or "Write denied.")
+        return _fail_path(ctx, "WRITE_FORBIDDEN", err_msg or "Write denied.", file_path)
 
     old_text = resolved.read_text(encoding="utf-8") if resolved.exists() else ""
 
     if mode == "replace_block":
         if not resolved.exists():
-            return _fail(ctx, "FILE_NOT_FOUND", f"Cannot replace_block on missing file: {file_path}")
+            return _fail_path(ctx, "FILE_NOT_FOUND", f"Cannot replace_block on missing file: {file_path}", file_path)
         if not target_block:
             return _fail(ctx, "MISSING_TARGET_BLOCK", "target_block is required when mode='replace_block'.")
         count = old_text.count(target_block)

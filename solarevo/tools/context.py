@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
@@ -48,6 +50,11 @@ SCORE_FIELDS = ("seed_scores", "seed_mean", "seed_std", "confirmed_multi_seed")
 HPO_FIELDS = ("hpo_trials_used", "hpo_best_params")
 
 
+CONFIG_FILE = "config/configs.yaml"
+_FIRST_FILES = ("transformer_models.py", CONFIG_FILE)
+_MAX_LISTED_BYTES = 1_000_000  # no source file is larger; reading one would only cost memory
+
+
 class HpoSpaceError(ValueError):
     """The requested search space is not allowed; nothing was trained."""
 
@@ -74,7 +81,7 @@ class ToolContext:
 
     Security & Anti-Reward-Hacking invariants:
     - Reads are restricted to `read_allow_prefixes` inside `workspace_root` (no `..` escape).
-    - Writes are strictly restricted to `write_allow_prefixes` (default: `forecast_backbones/exp_`).
+    - Writes are strictly restricted to `write_allow_prefixes`: `model_dir` if given, else `forecast_backbones/exp_`.
     - Frozen directories (`pipelines/`, `eval_shell/`, `eval_shell_480/`, test data) can never be mutated.
     """
 
@@ -91,7 +98,8 @@ class ToolContext:
             "interfaces/",
             "docs/",
         ),
-        write_allow_prefixes: Tuple[str, ...] = ("forecast_backbones/exp_",),
+        write_allow_prefixes: Optional[Tuple[str, ...]] = None,
+        model_dir: Optional[str] = None,  # the one mutable directory, e.g. "forecast_backbones/exp_m6"
         allow_l3: bool = False,
         l1_verifier: Optional[L1VerifierFn] = None,
         l2_verifier: Optional[L2VerifierFn] = None,
@@ -117,7 +125,8 @@ class ToolContext:
         self.significance_delta = significance_delta
 
         self.read_allow_prefixes = read_allow_prefixes
-        self.write_allow_prefixes = write_allow_prefixes
+        self._model_dir = model_dir.rstrip("/") + "/" if model_dir else None
+        self.write_allow_prefixes = write_allow_prefixes or (self._model_dir or "forecast_backbones/exp_",)
         self.allow_l3 = allow_l3
 
         self.l1_verifier = l1_verifier
@@ -171,6 +180,43 @@ class ToolContext:
     def gain_to_beat(self, exp_id: str) -> float:
         """What ``exp_id`` has to exceed to replace the best of the other experiments: their gain plus the noise."""
         return (self.lineage[self.best_exp_id(exclude=exp_id)].delta_gain or 0.0) + self.significance_delta
+
+    @property
+    def model_dir(self) -> Optional[str]:
+        """The directory of the model code, with a trailing slash; None if it is neither given nor unique."""
+        if self._model_dir:
+            return self._model_dir
+        found = [path.name for path in (self.workspace_root / "forecast_backbones").glob("exp_*") if path.is_dir()]
+        return f"forecast_backbones/{found[0]}/" if len(found) == 1 else None
+
+    def list_files(self, directory: str) -> List[Tuple[str, int]]:
+        """Code, YAML and, outside the model directory, Markdown files with their number of lines, as they are now.
+
+        The model's entry file and its config come first, then the files nearest to the top. Tests, caches and
+        empty files are left out, and so are names that would not fit on one line of a prompt. Model code may
+        have left links, huge or unreadable files; these are left out too, because this must never raise.
+        """
+        suffixes = (".py", ".yaml", ".yml") if directory == self.model_dir else (".py", ".yaml", ".yml", ".md")
+        root = self.workspace_root / directory
+        found = []
+        for parent, names, files in os.walk(root):
+            names[:] = [name for name in names if name not in ("tests", "__pycache__") and not name.startswith(".")]
+            for name in files:
+                path = Path(parent, name)
+                rel = path.relative_to(root).as_posix()
+                if path.suffix not in suffixes or not rel.isprintable():
+                    continue
+                try:
+                    info = path.lstat()
+                    if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_LISTED_BYTES:
+                        continue
+                    lines = len(path.read_bytes().decode("utf-8", errors="replace").splitlines())
+                except OSError:
+                    continue
+                if lines:
+                    rank = _FIRST_FILES.index(rel) if rel in _FIRST_FILES else len(_FIRST_FILES)
+                    found.append((rank, rel.count("/"), path.relative_to(self.workspace_root).as_posix(), lines))
+        return [(path, lines) for _, _, path, lines in sorted(found)]
 
     def resolve_safe_path(self, rel_path: str, *, for_write: bool) -> Tuple[Optional[Path], Optional[str]]:
         """Validate relative path against workspace containment and allowlist prefixes."""

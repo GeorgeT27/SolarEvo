@@ -302,6 +302,7 @@ def run_episode(
         l1_verifier = components.make_l1_verifier()
         ctx = ToolContext(
             workspace,
+            model_dir=manager.mutable_rel,
             diagnoses={"exp_0": baseline.diagnosis} if baseline.diagnosis else {},
             max_trials=config.max_trials,
             max_l1_retries=config.max_l1_retries,

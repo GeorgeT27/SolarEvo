@@ -380,6 +380,8 @@ class SolarEvoEnv:
             budget=ctx.budget(),
             restore_note=self._restore_note,
             context=context,
+            model_dir=ctx.model_dir,
+            files=ctx.list_files(ctx.model_dir) if ctx.model_dir else (),
         )
         self._restore_note = None
         self._messages: List[Dict[str, Any]] = [

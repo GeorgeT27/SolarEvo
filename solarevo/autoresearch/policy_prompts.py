@@ -24,7 +24,7 @@ Gains within the stated noise, or tagged UNCONFIRMED_NOISE after more seeds, are
 
 Rules:
 - Act through exactly one tool call per turn.
-- Only files under forecast_backbones/exp_*/ are writable; pipelines and evaluation code are frozen.
+- Only files in the model directory given in the user message are writable; pipelines and evaluation code are frozen.
 - Keep ModelClass(config) and forward(batch_dict, labels=None) -> ModelOutput(loss, logits). Read every new hyperparameter as cfg.get(name, default).
 - After every trial the conversation is reset. Only the tables carry over.
 - Do not repeat a hypothesis that the lineage table already shows as failed.

@@ -51,7 +51,7 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
             "name": "read_code",
             "description": (
                 "Read a bounded line range (at most 120 lines per call) from an allowlisted source "
-                "or config file inside NextGenPVForecast (e.g., forecast_backbones/ or interfaces/)."
+                "or config file: the model files listed in the user message, or interfaces/ and docs/."
             ),
             "parameters": {
                 "type": "object",
@@ -59,7 +59,7 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path inside workspace, e.g. 'forecast_backbones/exp_m6/transformer_models.py'.",
+                        "description": "Path relative to the workspace, exactly as listed under 'Model directory' in the user message.",
                     },
                     "start_line": {
                         "type": "integer",
@@ -81,8 +81,8 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "function": {
             "name": "apply_patch",
             "description": (
-                "Apply a targeted hyperparameter or model-module edit inside the mutable whitelist "
-                "(forecast_backbones/exp_*/). Frozen pipelines/ and eval_shell/ are strictly read-only. "
+                "Apply a targeted hyperparameter or model-module edit inside the model directory "
+                "given in the user message, the only writable one. Frozen pipelines/ and eval_shell/ are strictly read-only. "
                 "Requires an explicit action_type and mechanism-grounded hypothesis."
             ),
             "parameters": {
@@ -91,7 +91,7 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                 "properties": {
                     "file_path": {
                         "type": "string",
-                        "description": "Relative path under forecast_backbones/exp_*/, e.g. 'forecast_backbones/exp_m6/transformer_models.py'.",
+                        "description": "Full path of a file listed under 'Model directory' in the user message, or of a new file in that directory.",
                     },
                     "mode": {
                         "type": "string",
