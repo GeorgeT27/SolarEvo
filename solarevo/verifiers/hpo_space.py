@@ -93,6 +93,7 @@ def make_plan(workspace: Path, config: L2ProxyConfig, space: Mapping[str, Any]) 
         raise HpoSpaceError("hpo_space must map hyperparameter names to a list of choices or a range {low, high}.")
     if len(space) > MAX_HPO_DIMENSIONS:
         raise HpoSpaceError(f"hpo_space has {len(space)} hyperparameters; at most {MAX_HPO_DIMENSIONS} are allowed.")
+    workspace = Path(workspace).resolve()
     model_dir = workspace / "forecast_backbones" / f"exp_{config.base_model}"
     path = (workspace / config.template_path).resolve()
     if not path.is_relative_to(model_dir):

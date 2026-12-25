@@ -36,8 +36,8 @@ candidates:
   - {id: lr_div10, tier: bad, config_overrides: {optimization: {learning_rate: 0.00001}}}
   - {id: dropout_10, tier: good, config_overrides: {model: {dropout: 0.1}}}
   - {id: dropout_60, tier: bad, config_overrides: {model: {dropout: 0.6}}}
-  - {id: layers_2, tier: neutral, config_overrides: {model: {e_layers: 2}}}
-  - {id: layers_6, tier: good, config_overrides: {model: {e_layers: 6}}}
+  - {id: blocks_1, tier: neutral, config_overrides: {model: {n_axial_blocks: 1}}}
+  - {id: blocks_4, tier: good, config_overrides: {model: {n_axial_blocks: 4}}}
   - {id: heads_8, tier: neutral, config_overrides: {model: {n_heads: 8}}}
   - {id: ff_512, tier: neutral, config_overrides: {model: {d_ff: 512}}}
   - {id: ff_2048, tier: neutral, config_overrides: {model: {d_ff: 2048}}}
