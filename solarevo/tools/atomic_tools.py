@@ -563,6 +563,14 @@ def rollback_or_finish(
     # mode == "finish"
     if target_exp_id not in ctx.lineage:
         return _fail(ctx, "UNKNOWN_EXP_ID", f"Cannot finish with unknown target_exp_id '{target_exp_id}'.")
+    node = ctx.lineage[target_exp_id]
+    if node.parent_exp_id is not None and (not node.l1_passed or node.delta_gain is None):
+        scored = [exp_id for exp_id, other in ctx.lineage.items() if other.parent_exp_id is None or other.delta_gain is not None]
+        advice = "Run verify_and_run(mode='l1') and verify_and_run(mode='l2') on it first, or finish" if ctx.used_trials < ctx.max_trials else "Finish"
+        return _fail(ctx, "L2_REQUIRED_BEFORE_FINISH", f"{target_exp_id} has not passed both L1 and L2. {advice} with one of {scored}.")
+    if ctx.used_trials == 0:
+        return _fail(ctx, "NO_TRIAL_YET", "No trial was run yet. Change the model with apply_patch, then complete at least one "
+                                          "verify_and_run(mode='l1') and verify_and_run(mode='l2') before you finish.")
     if target_exp_id != ctx.current_exp_id:
         ok, msg = ctx.restore_snapshot(target_exp_id)
         if not ok:
@@ -571,7 +579,6 @@ def rollback_or_finish(
     ctx.finished = True
     ctx.final_exp_id = target_exp_id
     ctx.final_summary = summary.strip()
-    node = ctx.lineage[target_exp_id]
     return ToolResponse(
         ok=True,
         result={

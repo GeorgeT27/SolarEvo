@@ -81,11 +81,12 @@ def episode_to_sft_samples(
             hint_metas.append(segment["external_hints_meta"])
             messages = [{**m, "content": strip_block(m["content"])} if i == 1 else m for i, m in enumerate(messages)]
         kept, dropped = _drop_format_error_turns(messages)
-        if not any(m["role"] == "assistant" for m in kept):
+        kept, masked = _mask_refused_calls(kept)
+        if not any(m["loss_mask"] for m in kept):
             continue
         metadata = {k: episode[k] for k in _EPISODE_KEYS if k in episode}
         metadata.update({k: v for k, v in segment.items() if k != "messages"})
-        metadata["dropped_turns"] = dropped
+        metadata.update(dropped_turns=dropped, masked_turns=masked)
         if strip_external_hints:
             metadata.pop("external_hints_meta", None)
             leaks = find_leaks(_model_text(kept), hint_metas) if hint_metas else []
@@ -111,12 +112,14 @@ def convert_trace_file(
     reasoning_mode: str = "think",
     strip_external_hints: bool = True,
     hint_leaks: str = "drop",
+    drop_idle: bool = True,
     l3_verdicts: Optional[Union[str, Path]] = None,
     allowed_verdicts: Sequence[str] = ("confirmed",),
 ) -> int:
     """Convert a trace.jsonl file and return the number of samples written.
 
     See ``episode_to_sft_samples`` for the options. Samples dropped for citing hints are logged.
+    ``drop_idle`` leaves out episodes without any L2 run and segments that only give up with trials left.
     With ``l3_verdicts``, a file of ``solarevo verify-l3``, only episodes with an allowed verdict are kept;
     those without any verdict are left out.
     """
@@ -125,7 +128,7 @@ def convert_trace_file(
     verdicts = None if l3_verdicts is None else read_verdicts(l3_verdicts)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    count = leaking = rejected = unjudged = 0
+    count = leaking = rejected = unjudged = idle = 0
     with Path(trace_path).open(encoding="utf-8") as source, output.open("w", encoding="utf-8") as sink:
         for line in source:
             if not line.strip():
@@ -137,6 +140,10 @@ def convert_trace_file(
                     rejected += verdict is not None
                     unjudged += verdict is None
                     continue
+            if drop_idle:
+                active = [segment for segment in episode["segments"] if not _is_idle(episode, segment)]
+                idle += len(episode["segments"]) - len(active)
+                episode["segments"] = active
             samples = episode_to_sft_samples(
                 episode, reasoning_mode=reasoning_mode, strip_external_hints=strip_external_hints, hint_leaks="keep"
             )
@@ -148,6 +155,8 @@ def convert_trace_file(
                 count += 1
     if leaking:
         logger.warning("Left out %d of %d samples that refer to the external hints", leaking, leaking + count)
+    if idle:
+        logger.warning("Left out %d idle segments: no L2 run in the episode, or given up with trials left", idle)
     if rejected or unjudged:
         logger.warning("Left out %d episodes by their L3 verdict and %d without one", rejected, unjudged)
     return count
@@ -167,6 +176,16 @@ def read_verdicts(path: Union[str, Path]) -> Dict[str, Dict[str, Any]]:
         except (ValueError, KeyError, TypeError):
             logger.warning("%s, line %d is not a verdict and was ignored", path, number)
     return verdicts
+
+
+def _is_idle(episode: Dict[str, Any], segment: Dict[str, Any]) -> bool:
+    """Whether the segment belongs to an episode that measured nothing, or only submits exp_0 with trials left."""
+    if episode.get("n_l2_runs") == 0 and not episode.get("n_hpo_runs"):  # older traces do not have the counts
+        return True
+    if segment.get("fold_reason") != "finish" or "exp_id" in segment or episode.get("best_exp_id") != "exp_0":
+        return False
+    reply = parse_tool_arguments(segment["messages"][-1]["content"]) or {}
+    return reply.get("trajectory_budget", {}).get("remaining_trials", 0) > 0
 
 
 def _model_text(messages: List[Dict[str, Any]]) -> str:
@@ -200,6 +219,20 @@ def _drop_format_error_turns(messages: List[Dict[str, Any]]) -> tuple[List[Dict[
     return kept, dropped
 
 
+def _mask_refused_calls(messages: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], int]:
+    """Do not train on turns with a call that was refused as FORMAT_ERR (wrong path, no such block, ...).
+
+    They stay as context, because later turns react to the error. Failed L1 or L2 runs are not refusals.
+    """
+    masked, turn = set(), 0
+    for index, message in enumerate(messages):
+        if message["role"] == "assistant":
+            turn = index
+        elif message["role"] == "tool" and (parse_tool_arguments(message["content"]) or {}).get("failure_tag") == "FORMAT_ERR":
+            masked.add(turn)
+    return [{**m, "loss_mask": 0} if i in masked else m for i, m in enumerate(messages)], len(masked)
+
+
 def _to_template_message(message: Dict[str, Any], reasoning_mode: str) -> Dict[str, Any]:
     item = {k: v for k, v in message.items() if k not in ("loss_mask", "reasoning")}
     reasoning = message.get("reasoning")
@@ -216,48 +249,45 @@ def _to_template_message(message: Dict[str, Any], reasoning_mode: str) -> Dict[s
     return item
 
 
-def add_hint_arguments(parser: argparse.ArgumentParser) -> None:
+def add_export_arguments(parser: argparse.ArgumentParser) -> None:
+    """Everything but the two paths, for ``solarevo export-sft`` and for this module run as a script."""
+    parser.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
     parser.add_argument("--strip-external-hints", action=argparse.BooleanOptionalAction, default=True,
                         help="remove paper cards and skills from the prompts")
     parser.add_argument("--hint-leaks", choices=HINT_LEAK_MODES, default="drop",
                         help="samples that still refer to them (default: leave out)")
-
-
-def add_verdict_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--drop-idle", action=argparse.BooleanOptionalAction, default=True,
+                        help="leave out episodes without any L2 run, and segments that only give up with trials left")
     parser.add_argument("--l3-verdicts", help="output of `solarevo verify-l3`: export only episodes with an allowed verdict")
     parser.add_argument("--allowed-verdicts", help=f"comma-separated, of {', '.join(L3_VERDICTS)} (default: confirmed)")
 
 
-def verdict_options(args: argparse.Namespace) -> Dict[str, Any]:
+def export_options(args: argparse.Namespace) -> Dict[str, Any]:
     """The arguments above for ``convert_trace_file``. Raises ValueError if they make no sense."""
+    options = {name: getattr(args, name) for name in ("reasoning_mode", "strip_external_hints", "hint_leaks", "drop_idle")}
     if args.l3_verdicts is None:
         if args.allowed_verdicts is not None:
             raise ValueError("--allowed-verdicts needs --l3-verdicts")
-        return {}
+        return options
     if not Path(args.l3_verdicts).is_file():
         raise ValueError(f"No such file: {args.l3_verdicts}")
     allowed = [name.strip() for name in (args.allowed_verdicts or "confirmed").split(",") if name.strip()]
     if not allowed or set(allowed) - set(L3_VERDICTS):
         raise ValueError(f"--allowed-verdicts must be of {', '.join(L3_VERDICTS)}, got {args.allowed_verdicts!r}")
-    return {"l3_verdicts": args.l3_verdicts, "allowed_verdicts": allowed}
+    return {**options, "l3_verdicts": args.l3_verdicts, "allowed_verdicts": allowed}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export trace.jsonl segments as Qwen SFT samples.")
     parser.add_argument("trace", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
-    add_hint_arguments(parser)
-    add_verdict_arguments(parser)
+    add_export_arguments(parser)
     args = parser.parse_args()
     try:
-        verdicts = verdict_options(args)
+        options = export_options(args)
     except ValueError as exc:
         parser.error(str(exc))
-    count = convert_trace_file(
-        args.trace, args.output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints,
-        hint_leaks=args.hint_leaks, **verdicts
-    )
+    count = convert_trace_file(args.trace, args.output, **options)
     print(f"Wrote {count} samples to {args.output}")
 
 

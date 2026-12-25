@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest import mock
 
-from runtime_fixtures import MODEL_REL, act, call, finish, patch, verify
+from runtime_fixtures import MODEL_REL, act, call, finish, patch, score_baseline, verify
 
 from solarevo.check_env import PACKAGES
 from solarevo.cli import main
@@ -347,7 +347,7 @@ class TestRun(CliCase):
         self.assertEqual((self.repo / "pipelines/evaluation_metrics.py").read_text(encoding="utf-8"), "x = 1\n")
 
     def test_no_improvement_counts_as_zero_gain(self) -> None:
-        self.world.script = lambda config: [act(finish("exp_0"))]
+        self.world.script = lambda config: [act(score_baseline()), act(finish("exp_0"))]
         self.assertEqual(json.loads(self.run_cli()[1])["delta_gain"], 0.0)
 
 
@@ -468,7 +468,7 @@ class TestKeySafety(CliCase):
             return False, {"message": child.stdout[-1500:] + str(os.environ.get("OPENAI_API_KEY"))}
 
         self.world.l1 = l1
-        self.world.script = lambda config: [act(patch()), act(verify("l1")), act(finish("exp_0"))]
+        self.world.script = lambda config: [act(patch()), act(verify("l1")), act(score_baseline()), act(finish("exp_0"))]
         with mock.patch.dict(os.environ, {"DEEPSEEK_KEY": KEY}):
             code, out, err = self.run_cli("--api-key-env", "DEEPSEEK_KEY", "--keep-mutable")
             self.assertEqual(os.environ["DEEPSEEK_KEY"], KEY)  # restored for the caller

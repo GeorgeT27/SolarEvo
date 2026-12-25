@@ -28,6 +28,7 @@ from solarevo.verifiers.l1_contract import (
     ColumnSpec,
     ContractSpec,
     L1SetupError,
+    dead_settings,
     locate_model_dir,
     make_l1_verifier,
 )
@@ -198,6 +199,26 @@ class TestLocateModelDir(TempWorkspaceCase):
         spec = dataclasses.replace(PV_UNIFIED_PRESET, dummy_batch_factory="no_such_module_xyz:make")
         with self.assertRaises(L1SetupError):
             make_l1_verifier(spec)(self.root, node(ENTRY))
+
+
+class TestDeadSettings(TempWorkspaceCase):
+    def dead(self, *edits: tuple[str, str], file: str = CONFIG, action: Any = None) -> list[str]:
+        config = "model:\n  dropout: 0.1\n  head_dropout: 0.1\n  e_layers: 4\n\n\n\noptimization:\n  learning_rate: 0.1\n"
+        write_workspace(self.root, "def build(config):\n    return config['model'].get('dropout')\n", config)
+        ctx = ToolContext(self.root)
+        for old, new in edits:
+            arguments = {"file_path": file, "mode": "replace_block", "action_type": "Follow-up", "target_block": old,
+                         "hypothesis": "Another value of this setting helps.", "replacement": new}
+            self.assertTrue(ToolRegistry(ctx).dispatch("apply_patch", arguments).ok)
+        return dead_settings(self.root / "forecast_backbones/exp_m6", ctx.lineage[ctx.current_exp_id])
+
+    def test_only_patches_without_any_effect_are_named(self) -> None:
+        self.assertEqual(self.dead(("head_dropout: 0.1", "head_dropout: 0.2")), ["head_dropout"])
+        self.assertEqual(self.dead(("head_dropout: 0.1\n  e_layers: 4", "head_dropout: 0.2\n  e_layers: 5")), ["e_layers", "head_dropout"])
+        for edit in (("dropout: 0.1\n  head_dropout: 0.1", "dropout: 0.2\n  head_dropout: 0.2"),  # one of them is read
+                     ("learning_rate: 0.1", "learning_rate: 0.2")):  # read by the frozen pipeline, not by the model
+            self.assertEqual(self.dead(edit), [], edit)
+        self.assertEqual(self.dead(("return", "return 1 or"), file=ENTRY), [])
 
 
 @unittest.skipUnless(HAS_TORCH, "torch, transformers and yaml are required")
@@ -475,6 +496,13 @@ class TestRealM6(TempWorkspaceCase):
         self.assertTrue(passed, details)
         self.assertEqual(details["model_class"], "TransformersAdaptedM6Model")
         self.assertAlmostEqual(details["total_params_m"], 2.68768, places=3)
+        self.assertNotIn("warning", details)
+
+        tools = ToolRegistry(ToolContext(self.root, model_dir="forecast_backbones/exp_m6", l1_verifier=make_l1_verifier()))
+        tools.dispatch("apply_patch", {"file_path": CONFIG, "mode": "replace_block", "action_type": "Follow-up", "target_block": "head_dropout: 0.1",
+                                       "replacement": "head_dropout: 0.2", "hypothesis": "More dropout in the head."})
+        result = tools.dispatch("verify_and_run", {"mode": "l1"}).result
+        self.assertIn("head_dropout", result["details"]["warning"])
 
 
 if __name__ == "__main__":

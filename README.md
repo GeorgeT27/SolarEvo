@@ -17,7 +17,7 @@ export OPENAI_API_KEY=...   # only ever read from the environment
 solarevo check-env --target-repo ../NextGenPVForecast --skip-llm
 solarevo run --config episode.yaml --max-trials 3
 solarevo batch --manifest tasks.yaml --workers 4 --gpus 0,1
-solarevo export-sft runs/trace.jsonl sft.jsonl
+solarevo export-sft runs/trace.jsonl sft.jsonl   # leaves out idle trajectories; --no-drop-idle keeps them
 
 # optional: paper cards for the data-collecting model, and a comparison without the policy
 solarevo check-paper-kb cards/

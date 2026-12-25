@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from runtime_fixtures import BROKEN, MODEL_REL, VALID, act, call, finish, make_context, patch, rollback, verify
+from runtime_fixtures import BROKEN, MODEL_REL, VALID, act, call, finish, make_context, patch, rollback, score_baseline, verify
 
 from solarevo.runtime import SolarEvoEnv
 
@@ -107,6 +107,7 @@ class TestClosedLoop(EnvTestCase):
         env.reset()
         with self.assertRaises(RuntimeError):
             env.reset()  # a ToolContext instance is single-use
+        env.step(act(score_baseline()))
         env.step(act(finish("exp_0")))
         with self.assertRaises(RuntimeError):
             env.step(act(verify("l1")))
@@ -114,6 +115,7 @@ class TestClosedLoop(EnvTestCase):
     def test_context_factory_allows_repeated_reset(self) -> None:
         env = SolarEvoEnv(lambda: make_context(self.root))
         first = env.reset()
+        env.step(act(score_baseline()))
         env.step(act(finish("exp_0")))
         self.assertEqual(env.reset(), first)
         self.assertEqual(env.episode_record()["segments"], [])
@@ -347,6 +349,19 @@ class TestTermination(EnvTestCase):
         self.assertTrue(done)
         self.assertEqual(info["termination_reason"], "max_steps")
         self.assertEqual(env.episode_record()["best_exp_id"], "exp_0")
+
+    def test_the_nudge_offers_finish_only_without_budget(self) -> None:
+        env = self.make_env(max_trials=1)
+        env.reset()
+        self.assertNotIn("finish", env.step({"content": "I give up."})[0][0]["content"])
+        env.step(act(score_baseline()))
+        self.assertIn("mode='finish'", env.step({"content": "I give up."})[0][0]["content"])
+
+    def test_a_refused_finish_does_not_end_the_episode(self) -> None:
+        env = self.make_env()
+        env.reset()
+        obs, folded, done, _ = env.step(act(finish("exp_0")))
+        self.assertEqual((json.loads(obs[0]["content"])["error"]["code"], folded, done), ("NO_TRIAL_YET", None, False))
 
     def test_missing_tool_call_is_nudged_then_terminates(self) -> None:
         env = self.make_env()

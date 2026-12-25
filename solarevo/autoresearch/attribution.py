@@ -92,10 +92,19 @@ def attribute(
     findings.sort(key=lambda finding: -(finding.ceiling_pct or 0))
     inputs = (probe or {}).get("inputs", [])
     idle = [item["name"] for item in inputs if item["status"] in ("unused", "not_read")]
-    # If no input matters, the short training has not taught the model anything yet, and "unused" says nothing.
+    # If no input matters, "unused" says nothing about a single one; see undertrained_note.
     if idle and any(item["status"] == "used" for item in inputs):
         findings.append(Finding(Symptom.UNUSED_INPUT, "exp_0 does not use, given its other inputs: " + ", ".join(idle)))
     return findings
+
+
+def undertrained_note(probe: Optional[Mapping[str, Any]]) -> str:
+    """A caution for the prompt if the probe found that exp_0 uses none of its inputs, else ""."""
+    inputs = (probe or {}).get("inputs", [])
+    if not inputs or any(item["status"] not in ("unused", "not_read") for item in inputs):
+        return ""
+    return ("Caution: the probe found that exp_0 uses none of its inputs. It is probably undertrained (too few steps or too low a "
+            "learning rate), so the error attribution may reflect that rather than the architecture.")
 
 
 def render_findings(exp_id: str, findings: List[Finding], limit: int = 3) -> str:

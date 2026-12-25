@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 from unittest import mock
 
-from runtime_fixtures import MODEL_REL, act, call, finish, make_context, patch, rollback, verify
+from runtime_fixtures import MODEL_REL, act, call, finish, make_context, patch, rollback, score_baseline, verify
 from test_cli import CliCase
 
 from solarevo.autoresearch.policy_prompts import DUAL_TRACK_PROMPT
@@ -65,7 +65,7 @@ class TestBlindEpisode(CliCase):
     def test_only_the_directory_of_the_base_model_is_writable(self) -> None:
         other = call("apply_patch", file_path="forecast_backbones/exp_0/model.py", mode="write_file", action_type="Follow-up",
                      hypothesis="A new file in a directory that is not trained.", replacement="x = 1\n")
-        self.world.script = lambda config: [act(other), act(finish("exp_0"))]
+        self.world.script = lambda config: [act(other), act(score_baseline()), act(finish("exp_0"))]
         self.assertEqual(self.run_cli()[0], 0)
         error = json.loads(self.records()[0]["segments"][0]["messages"][3]["content"])["error"]
         self.assertEqual((error["code"], error["model_dir"]), ("WRITE_FORBIDDEN", "forecast_backbones/exp_m6/"))
@@ -112,6 +112,14 @@ class TestPrompt(DiscoveryCase):
         self.assertIn("- forecast_backbones/exp_m6/layers/moe.py (2 lines)", info["next_messages"][1]["content"])
         info = env.step(act(rollback("exp_0")))[3]
         self.assertNotIn("moe.py", info["next_messages"][1]["content"])
+
+    def test_the_files_that_training_reads_stand_out(self) -> None:
+        for name in ("config/experiments/m6_grid.yaml", "features.py", "layers/sub/deep.py"):
+            self.add(name)
+        prompt = SolarEvoEnv(make_context(self.root)).reset()[1]["content"]
+        self.assertEqual(self.names(prompt)[-1], "config/experiments/m6_grid.yaml")
+        self.assertRegex(prompt, r"training starts from \S+/transformer_models\.py and \S+/config/configs\.yaml; "
+                                 r"any other file matters only if")
 
     def test_long_lists_are_cut(self) -> None:
         for index in range(60):

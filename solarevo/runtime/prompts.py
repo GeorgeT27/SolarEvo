@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from solarevo.tools import ExperimentNode, TrajectoryBudget
 from solarevo.tools.atomic_tools import describe_files
+from solarevo.tools.context import CORE_FILES
 from solarevo.tools.protocol import diagnosis_sections
 
 from .external_hints import ExternalHints, neutralize_markers, wrap_block
@@ -35,10 +36,8 @@ Rules:
 - Do not repeat a hypothesis that the lineage table already shows as failed.
 """
 
-NO_TOOL_CALL_NUDGE = (
-    "Your last message contained no valid tool call. Continue by calling exactly one tool, "
-    "or call rollback_or_finish(mode='finish') to submit."
-)
+NO_TOOL_CALL_NUDGE = "Your last message contained no valid tool call. Continue by calling exactly one tool."
+BUDGET_USED_UP = "The trial budget is used up. Call rollback_or_finish(mode='finish') with the best exp_id now."
 
 LINEAGE_HEADER = "exp_id | parent | action_type | hypothesis_brief | L1 | delta_gain | tag"
 EXTENDED_LINEAGE_HEADER = "exp_id | parent | action_type | region | hypothesis_brief | L1 | delta_gain | slice_effect | tag"
@@ -93,12 +92,16 @@ def render_user_prompt(
             names = ", ".join(name for name in sections if name != "summary")
             text += f"\nMore detail with get_diagnosis(exp_id='exp_0', section=...): {names}."
         parts.append(text)
-    header = EXTENDED_LINEAGE_HEADER if context.extended_lineage else LINEAGE_HEADER
-    parts.append("Lineage table:\n" + "\n".join([header, *lineage_rows]))
+    title, header = "Lineage table:", LINEAGE_HEADER
+    if context.extended_lineage:
+        title, header = "Lineage table (slice_effect = ΔnRMSE%, negative is better):", EXTENDED_LINEAGE_HEADER
+    parts.append("\n".join([title, header, *lineage_rows]))
     parts.extend(context.notes)
     if model_dir:
         listing = "\n".join(f"- {line}" for line in describe_files(files))
-        parts.append(f"Model directory, the only writable one: {model_dir}\nIts files; use these paths as they are:\n{listing}")
+        core = " and ".join(path for path, _ in files if path.removeprefix(model_dir) in CORE_FILES)
+        reads = f"L1 and L2 training starts from {core}; any other file matters only if the code there uses it.\n" if core else ""
+        parts.append(f"Model directory, the only writable one: {model_dir}\n{reads}Its files; use these paths as they are:\n{listing}")
     parts = [neutralize_markers(part) for part in parts]
     if context.external_hints:
         parts.append(wrap_block(context.external_hints.text))
@@ -108,5 +111,5 @@ def render_user_prompt(
     if restore_note:
         parts.append(neutralize_markers(restore_note))
     if budget.remaining_trials == 0:
-        parts.append("The trial budget is used up. Call rollback_or_finish(mode='finish') with the best exp_id now.")
+        parts.append(BUDGET_USED_UP)
     return "\n\n".join(parts)

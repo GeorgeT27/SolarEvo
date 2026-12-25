@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from runtime_fixtures import BROKEN, MODEL_REL, act, call, finish, make_context, patch, rollback, verify
 
-from solarevo.autoresearch.attribution import attribute, render_findings
+from solarevo.autoresearch.attribution import attribute, render_findings, undertrained_note
 from solarevo.autoresearch.noise import estimate_noise
 from solarevo.autoresearch.policy_prompts import DUAL_TRACK_PROMPT
 from solarevo.autoresearch.reflection import contrast
@@ -159,6 +159,15 @@ class TestAttribution(unittest.TestCase):
         for item in probe["inputs"]:
             item["status"] = "unused"
         self.assertEqual(attribute(summary(), probe=probe), [])  # an untrained model uses nothing
+
+    def test_a_probe_without_any_used_input_is_reported(self) -> None:
+        def note(*statuses: str) -> str:
+            return undertrained_note({"inputs": [{"name": f"x{i}", "status": status} for i, status in enumerate(statuses)]})
+
+        self.assertIn("undertrained", note("unused", "not_read"))
+        for statuses in ((), ("unused", "used"), ("unused", "harmful")):
+            self.assertEqual(note(*statuses), "", statuses)
+        self.assertEqual(undertrained_note(None), "")
 
     def test_incomplete_or_foreign_diagnoses(self) -> None:
         self.assertEqual(attribute({}), [])
@@ -354,10 +363,25 @@ class TestEpisode(Episode):
         self.assertIn("mean_bias", self.prompt())
         self.assertNotIn("mean_bias", self.trial(0.01).split("Lineage table")[1])
 
-    def test_last_trial_is_stated(self) -> None:
+    def test_last_trial_after_a_gain_consolidates(self) -> None:
         self.start(max_trials=2)
         self.assertNotIn("last trial", self.prompt())
-        self.assertIn("last trial", self.trial(0.01))
+        self.assertRegex(self.trial(0.01), r"last trial\. Refine exp_1 slightly, or finish")
+
+    def test_last_trial_without_a_gain_is_not_given_up(self) -> None:
+        self.start(max_trials=2)
+        text = self.trial(-0.0002)
+        self.assertRegex(text, r"last trial, and nothing beats exp_0 yet\. Use it.*do not finish")
+        self.assertNotIn("or finish", text)
+
+    def test_an_undertrained_baseline_is_stated_next_to_the_attribution(self) -> None:
+        self.start(probe={"inputs": [{"name": "general_ghi", "status": "unused"}]},
+                   diagnoses={"exp_0": {"summary": with_regime("clear_sky", bias_pct=4.0)}})
+        self.assertRegex(self.prompt(), r"undertrained[^\n]*\n\nError attribution")
+
+    def test_the_sign_of_slice_effect_is_explained(self) -> None:
+        self.start()
+        self.assertIn("slice_effect = ΔnRMSE%, negative is better", self.prompt())
 
     def test_unlabelled_patches_are_classified(self) -> None:
         self.start()
@@ -387,6 +411,7 @@ class TestEpisode(Episode):
         env = SolarEvoEnv(make_context(self.root / "ws4"))
         messages = env.reset()
         self.assertEqual(messages[0]["content"], SYSTEM_PROMPT)
+        self.assertNotIn("slice_effect", messages[1]["content"])
         self.assertIn("exp_id | parent | action_type | hypothesis_brief | L1 | delta_gain | tag\n", messages[1]["content"])
         self.assertNotIn("unexplored", messages[1]["content"])
 
@@ -433,7 +458,8 @@ class TestPolicyPrompt(unittest.TestCase):
         for phrase in ("two candidate", "saturated", "structural_conflict", "unexplored", "last trial", "Follow-up", "Composition",
                        "exactly one tool call", "mode='finish'", "cfg.get"):
             self.assertIn(phrase, DUAL_TRACK_PROMPT)
-        self.assertLess(len(DUAL_TRACK_PROMPT), 3300)
+        self.assertRegex(DUAL_TRACK_PROMPT, r"last trial.*if exp_0 is still the best.*instead of finishing")
+        self.assertLess(len(DUAL_TRACK_PROMPT), 3400)
         self.assertNotIn("<think>", DUAL_TRACK_PROMPT)
 
 

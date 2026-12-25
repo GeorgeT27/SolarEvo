@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget, reward_telemetry
 
 from .messages import compact_json, drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
-from .prompts import NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, PromptContext, render_lineage_row, render_user_prompt
+from .prompts import BUDGET_USED_UP, NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, PromptContext, render_lineage_row, render_user_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +170,8 @@ class SolarEvoEnv:
             if self._no_tool_turns >= self.max_no_tool_turns:
                 observations, fold_reason = [], "no_tool_call"
             else:
-                observations = [{"role": "user", "content": NO_TOOL_CALL_NUDGE, "loss_mask": 0}]
+                nudge = NO_TOOL_CALL_NUDGE if self._budget().remaining_trials else f"{NO_TOOL_CALL_NUDGE} {BUDGET_USED_UP}"
+                observations = [{"role": "user", "content": nudge, "loss_mask": 0}]
                 fold_reason = None
         self._messages.extend(observations)
 

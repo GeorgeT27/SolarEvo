@@ -7,6 +7,7 @@ another model, derive a spec: `dataclasses.replace(PV_UNIFIED_PRESET, input_colu
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -17,9 +18,9 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, Mapping, Optional, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, Union
 
-from solarevo.tools.context import ExperimentNode, L1VerifierFn
+from solarevo.tools.context import CONFIG_FILE, ExperimentNode, L1VerifierFn
 from solarevo.tools.protocol import FailureTag, truncate_traceback
 
 _WORKER = Path(__file__).with_name("_l1_worker.py")
@@ -70,7 +71,7 @@ class ContractSpec:
     label_columns: Mapping[str, ColumnSpec] = field(default_factory=dict)
     entry_file: str = "transformer_models.py"
     """Relative to the model directory."""
-    config_file: Optional[str] = "config/configs.yaml"
+    config_file: Optional[str] = CONFIG_FILE
     """Relative to the model directory; None constructs the model with the overrides only."""
     config_overrides: Mapping[str, Any] = field(default_factory=dict)
     """Dotted keys applied to the loaded config, e.g. to switch off a branch that needs a checkpoint."""
@@ -154,6 +155,42 @@ def locate_model_dir(workspace: Path, node: ExperimentNode, spec: ContractSpec) 
     if not (root / name / spec.entry_file).is_file():
         raise _LocateError(f"The model entry file forecast_backbones/{name}/{spec.entry_file} does not exist.")
     return name
+
+
+def names_in_code(model_dir: Path) -> Set[str]:
+    """Every name the model's Python files mention in any way that could read a config value.
+
+    Generous on purpose: it only has to catch misspelt and forgotten settings.
+    """
+    names: Set[str] = set()
+    for path in model_dir.rglob("*.py"):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                names.update(node.value.split(".") if len(node.value) < 100 else ())
+            elif isinstance(node, ast.Attribute):
+                names.add(node.attr)
+            elif isinstance(node, ast.arg):
+                names.add(node.arg)
+    return names
+
+
+def dead_settings(model_dir: Path, node: ExperimentNode, config_file: str = CONFIG_FILE) -> List[str]:
+    """The settings a patch changes, if it changes nothing but ``model`` settings that no code of the model reads."""
+    import yaml
+
+    # A long diff has lost its beginning, and with it the header; then nothing is claimed.
+    body = node.diff_summary.partition("\n+++ ")[2].splitlines()[1:]
+    changed = {line[1:].partition(":")[0].strip() for line in body if line[0] in "+-"}
+    if not changed or [Path(name).parts[2:] for name in node.changed_files] != [Path(config_file).parts]:
+        return []
+    config = yaml.safe_load((model_dir / config_file).read_text(encoding="utf-8"))
+    settings = config.get("model") if isinstance(config, dict) else None
+    unread = set(settings) - names_in_code(model_dir) if isinstance(settings, dict) else set()
+    return sorted(changed) if changed <= unread else []
 
 
 _SECRET_NAME = re.compile(r"(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)(?:_|$)", re.IGNORECASE)
@@ -265,7 +302,11 @@ def make_l1_verifier(spec: ContractSpec = PV_UNIFIED_PRESET, *, python_executabl
                 trace=stack, check=stage, workspace=workspace)
         result = json.loads(result_text)
         if result["passed"] is True:
-            return True, result["details"]
+            details = result["details"]
+            if spec.config_file and (dead := dead_settings(workspace / "forecast_backbones" / model_dir, node, spec.config_file)):
+                details["warning"] = (f"This patch changes only {', '.join(dead)}, which no code of the model reads: L2 would spend a trial on "
+                                      "training the same model again. Change the code, or a setting that it reads, first.")
+            return True, details
         return _failure(result["failure_tag"], result["message"], trace=result.get("traceback", ""),
                         check=result["failed_check"], workspace=workspace)
 

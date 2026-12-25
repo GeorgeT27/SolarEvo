@@ -11,7 +11,7 @@ from solarevo.runtime.prompts import PromptContext
 from solarevo.tools import ExperimentNode, ToolContext
 from solarevo.tools.protocol import diagnosis_sections
 
-from .attribution import Finding, attribute, render_findings
+from .attribution import Finding, attribute, render_findings, undertrained_note
 from .reflection import contrast
 from .regions import Symptom, infer_region
 from .roi_ledger import Noise, Segment, Status, Trial, build_ledger, collect_trials, render_hpo, render_ledger, render_slices
@@ -80,15 +80,18 @@ class ResearchContext:
         return PromptContext(notes=notes, external_hints=self._hints, extended_lineage=self._notes)
 
     def _render(self, ctx: ToolContext, trials: List[Trial], findings: List[Finding]) -> List[str]:
-        notes = [render_findings(ctx.current_exp_id, findings), render_ledger(build_ledger(trials, self._noise.gain), self._noise.gain)]
-        notes.append(render_hpo(ctx))
+        notes = [undertrained_note(self._probe), render_findings(ctx.current_exp_id, findings),
+                 render_ledger(build_ledger(trials, self._noise.gain), self._noise.gain), render_hpo(ctx)]
         conflicts = [trial for trial in trials if trial.conflict]
         if conflicts:
             last = conflicts[-1]
             notes.append(f"structural_conflict ({last.exp_id} vs {last.base_exp_id}): {last.conflict}.")
         notes.append(contrast(trials))
         if ctx.budget().remaining_trials == 1:
-            notes.append("This is the last trial.")
+            best = ctx.best_exp_id()
+            notes.append("This is the last trial, and nothing beats exp_0 yet. Use it for a low-risk change, preferably in an unexplored "
+                         "region; do not finish without it." if best == "exp_0" else
+                         f"This is the last trial. Refine {best} slightly, or finish with it.")
         return [note for note in notes if note]
 
     def _update_hints(self, ctx: ToolContext, trials: List[Trial], findings: List[Finding]) -> None:

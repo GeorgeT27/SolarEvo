@@ -51,6 +51,11 @@ def verify(mode: str, **extra: Any) -> Dict[str, Any]:
     return call("verify_and_run", mode=mode, **extra)
 
 
+def score_baseline() -> Dict[str, Any]:
+    """The shortest way to spend a trial: finish is refused before the first one."""
+    return verify("l2", exp_id="exp_0")
+
+
 def rollback(target: str) -> Dict[str, Any]:
     return call("rollback_or_finish", mode="rollback", target_exp_id=target, summary="Revert this branch.")
 

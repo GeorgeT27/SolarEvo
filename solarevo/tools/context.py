@@ -51,7 +51,7 @@ HPO_FIELDS = ("hpo_trials_used", "hpo_best_params")
 
 
 CONFIG_FILE = "config/configs.yaml"
-_FIRST_FILES = ("transformer_models.py", CONFIG_FILE)
+CORE_FILES = ("transformer_models.py", CONFIG_FILE)
 _MAX_LISTED_BYTES = 1_000_000  # no source file is larger; reading one would only cost memory
 
 
@@ -192,7 +192,8 @@ class ToolContext:
     def list_files(self, directory: str) -> List[Tuple[str, int]]:
         """Code, YAML and, outside the model directory, Markdown files with their number of lines, as they are now.
 
-        The model's entry file and its config come first, then the files nearest to the top. Tests, caches and
+        The model's entry file and its config come first, then the files nearest to the top; settings of other
+        experiments (``config/experiments/``), which no L2 run reads, come last. Tests, caches and
         empty files are left out, and so are names that would not fit on one line of a prompt. Model code may
         have left links, huge or unreadable files; these are left out too, because this must never raise.
         """
@@ -214,7 +215,7 @@ class ToolContext:
                 except OSError:
                     continue
                 if lines:
-                    rank = _FIRST_FILES.index(rel) if rel in _FIRST_FILES else len(_FIRST_FILES)
+                    rank = CORE_FILES.index(rel) if rel in CORE_FILES else len(CORE_FILES) + rel.startswith("config/experiments/")
                     found.append((rank, rel.count("/"), path.relative_to(self.workspace_root).as_posix(), lines))
         return [(path, lines) for _, _, path, lines in sorted(found)]
 

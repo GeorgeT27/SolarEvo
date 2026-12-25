@@ -247,8 +247,9 @@ class TestExperienceStripping(CardCase):
 
     def test_traces_without_hints_are_untouched(self) -> None:
         self.start()
+        self.trial(0.01)
         self.env.step(act(finish("exp_0"), reasoning="As the paper says."))
-        self.assertEqual(len(episode_to_sft_samples(self.env.episode_record())), 1)
+        self.assertEqual(len(episode_to_sft_samples(self.env.episode_record())), 2)
 
     def test_a_trace_that_lost_its_markers_is_refused(self) -> None:
         record = json.loads(self.record().read_text(encoding="utf-8"))
@@ -259,7 +260,7 @@ class TestExperienceStripping(CardCase):
 
     def test_traces_from_before_target_region(self) -> None:
         self.start()
-        self.env.step(act(finish("exp_0")))
+        self.trial(0.01)
         record = {**self.env.episode_record(), "tools_schema_version": "sha256:1dc26234599001bb"}
         self.assertEqual(len(episode_to_sft_samples(record)), 1)
         with self.assertRaises(ValueError):

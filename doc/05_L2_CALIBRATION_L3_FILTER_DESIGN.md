@@ -63,7 +63,9 @@
 
 ## 6. `export-sft`
 
-`--l3-verdicts` 与 `--allowed-verdicts`（默认 `confirmed`）按 `episode_id` 过滤；没有 verdict 的 Episode 不导出，并记录数量。只给 `--allowed-verdicts` 时报错。不传二者时输出与现在逐字节一致。
+`--l3-verdicts` 与 `--allowed-verdicts`（默认 `confirmed`）按 `episode_id` 过滤；没有 verdict 的 Episode 不导出，并记录数量。只给 `--allowed-verdicts` 时报错。不传二者时不按 verdict 过滤。
+
+质量门控（默认开启，`--no-drop-idle` 关闭）：没有任何 L2/HPO 运行的 Episode，以及还有 trial 却只提交 `exp_0` 的弃权 segment 不导出。被以 `FORMAT_ERR` 拒绝的工具调用轮次始终保留为上下文，但 `loss_mask=0`，数量记在 `metadata.masked_turns`。
 
 ## 7. 测试与验收
 

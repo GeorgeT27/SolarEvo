@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict
 from unittest import mock
 
-from runtime_fixtures import BROKEN, MODEL_REL, VALID, act, call, finish, make_context, patch, verify
+from runtime_fixtures import BROKEN, MODEL_REL, VALID, act, call, finish, make_context, patch, score_baseline, verify
 
 from solarevo.episode import ConfigError, EpisodeConfig
 from solarevo.runtime import SolarEvoEnv, TraceLogger
@@ -50,6 +50,7 @@ class TestModelMistakes(unittest.TestCase):
         raw = call("get_diagnosis")
         raw["function"]["arguments"] = f'{{"exp_id": "{HALF_EMOJI}"}}'  # decoded by the server already
         env.step(act(raw, reasoning=f"hm {HALF_EMOJI}", content=HALF_EMOJI))
+        env.step(act(score_baseline()))
         env.step(act(finish("exp_0"), reasoning="Submit \U0001f600 now."))
         trace = self.root / "trace.jsonl"
         TraceLogger(trace).write(env.episode_record())

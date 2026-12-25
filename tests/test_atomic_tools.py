@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from solarevo.tools import FailureTag, ToolContext, ToolRegistry
+from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse
 
 
 class TestControlledAtomicTools(unittest.TestCase):
@@ -174,13 +174,44 @@ class TestControlledAtomicTools(unittest.TestCase):
         self.assertTrue(r_rb.ok)
         self.assertIn("0.1", (self.root / self.model_rel).read_text(encoding="utf-8"))
 
-        # Finish episode
+        # Finish episode, which takes at least one trial
+        self.assertTrue(self.reg.dispatch("verify_and_run", {"mode": "l2"}).ok)
         r_fin = self.reg.dispatch(
             "rollback_or_finish",
             {"mode": "finish", "target_exp_id": "exp_0", "summary": "Conclude episode with verified baseline."},
         )
         self.assertTrue(r_fin.ok)
         self.assertTrue(self.ctx.finished)
+
+    def finish(self, exp_id: str) -> ToolResponse:
+        return self.reg.dispatch("rollback_or_finish", {"mode": "finish", "target_exp_id": exp_id, "summary": "Submit this version."})
+
+    def test_finish_needs_a_trial_and_a_scored_version(self) -> None:
+        self.assertEqual(self.finish("exp_0").error["code"], "NO_TRIAL_YET")
+        self.reg.dispatch("apply_patch", {"file_path": self.model_rel, "mode": "replace_block", "action_type": "Follow-up",
+                                          "hypothesis": "More dropout reduces overfitting.", "target_block": "0.1", "replacement": "0.3"})
+        self.reg.dispatch("verify_and_run", {"mode": "l1"})
+        early = self.finish("exp_1")
+        self.assertEqual(early.error["code"], "L2_REQUIRED_BEFORE_FINISH")
+        self.assertIn("verify_and_run(mode='l2')", early.error["message"])
+        self.assertFalse(self.ctx.finished)
+
+        self.reg.dispatch("verify_and_run", {"mode": "l2", "exp_id": "exp_0"})  # the trial went to another version
+        self.assertEqual(self.finish("exp_1").error["code"], "L2_REQUIRED_BEFORE_FINISH")
+        self.assertEqual(self.ctx.current_exp_id, "exp_1")
+        self.reg.dispatch("verify_and_run", {"mode": "l2"})
+        done = self.finish("exp_1")
+        self.assertTrue(done.ok)
+        self.assertIsNotNone(done.result["delta_gain"])
+
+    def test_finish_after_the_last_trial_does_not_ask_for_another(self) -> None:
+        self.reg.dispatch("apply_patch", {"file_path": self.model_rel, "mode": "replace_block", "action_type": "Follow-up",
+                                          "hypothesis": "More dropout reduces overfitting.", "target_block": "0.1", "replacement": "0.3"})
+        self.ctx.used_trials = self.ctx.max_trials
+        message = self.finish("exp_1").error["message"]
+        self.assertNotIn("verify_and_run", message)
+        self.assertIn("exp_0", message)
+        self.assertTrue(self.finish("exp_0").ok)
 
     def test_schemas_forbid_additional_properties_and_no_null_keys(self) -> None:
         self.assertEqual(len(self.reg.schemas), 5)

@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 import yaml
-from runtime_fixtures import finish, make_context
+from runtime_fixtures import make_context, score_baseline
 from test_l2_calibration import MODEL_YAML, FakeTraining, make_repo
 
 from solarevo.cli import main
@@ -263,7 +263,7 @@ class TestExport(FilterCase):
         super().setUp()
         env = SolarEvoEnv(make_context(self.root / "ws"), metadata={"episode_id": "x", "station_id": "s1", "base_model": "m6"})
         env.reset()
-        env.step({"role": "assistant", "content": "", "tool_calls": [finish("exp_0")]})
+        env.step({"role": "assistant", "content": "", "tool_calls": [score_baseline()]})
         real = env.episode_record()
         gain = [{**real["segments"][0], "exp_id": "exp_2", "delta_gain": 0.03}]
         for name, quality in (("good", 0.02), ("overfit", -0.02), ("late", 0.02)):
@@ -290,6 +290,14 @@ class TestExport(FilterCase):
         self.assertEqual(self.export(), (0, ["good", "overfit", "late"]))
         convert_trace_file(self.trace, self.root / "direct.jsonl")
         self.assertEqual((self.root / "direct.jsonl").read_bytes(), (self.root / "sft.jsonl").read_bytes())
+
+    def test_idle_episodes(self) -> None:
+        records = [{**json.loads(line), "n_l2_runs": 0} for line in self.trace.read_text().splitlines()[:1]]
+        self.trace.write_text(json.dumps(records[0]) + "\n")
+        with self.assertLogs("solarevo", "WARNING") as logs:
+            self.assertEqual(self.export(), (0, []))
+        self.assertIn("1 idle segments", logs.output[0])
+        self.assertEqual(self.export("--no-drop-idle"), (0, ["good"]))
 
     def test_usage_errors(self) -> None:
         for arguments in (("--allowed-verdicts", "confirmed"), ("--l3-verdicts", "/nowhere"),

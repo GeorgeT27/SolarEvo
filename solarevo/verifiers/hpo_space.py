@@ -6,7 +6,6 @@ the same edit made with ``apply_patch`` would train, and the winner is an ordina
 
 from __future__ import annotations
 
-import ast
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +16,7 @@ import yaml
 from solarevo.tools.context import HpoSpaceError
 from solarevo.tools.schemas import MAX_HPO_DIMENSIONS
 
+from .l1_contract import names_in_code
 from .l2_proxy_runner import DATA_COLUMNS, L2ProxyConfig
 
 MAX_CHOICES = 8
@@ -104,7 +104,7 @@ def make_plan(workspace: Path, config: L2ProxyConfig, space: Mapping[str, Any]) 
     if not isinstance(native, dict):
         raise HpoSpaceError(f"The model config {config.template_path} is not a mapping.")
 
-    code_names = _names_in_code(model_dir)
+    code_names = names_in_code(model_dir)
     dimensions: Dict[str, Dimension] = {}
     current: Dict[str, Scalar] = {}
     for name, spec in space.items():
@@ -144,27 +144,6 @@ def _checked_path(name: Any, native: Mapping[str, Any], code_names: Set[str]) ->
     if parts[0] == "model" and path[-1] not in code_names:
         raise HpoSpaceError(f"No code of this model reads '{path[-1]}', so tuning {name} would change nothing.")
     return path
-
-
-def _names_in_code(model_dir: Path) -> Set[str]:
-    """Every name the model's Python files mention in any way that could read a config value.
-
-    Generous on purpose: it only has to catch misspelt and forgotten settings.
-    """
-    names: Set[str] = set()
-    for path in model_dir.rglob("*.py"):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                names.update(node.value.split(".") if len(node.value) < 100 else ())
-            elif isinstance(node, ast.Attribute):
-                names.add(node.attr)
-            elif isinstance(node, ast.arg):
-                names.add(node.arg)
-    return names
 
 
 def _is_pinned(name: str, overrides: Mapping[str, Any]) -> bool:

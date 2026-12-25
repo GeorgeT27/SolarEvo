@@ -28,7 +28,7 @@ from solarevo.paper_rag.hints import estimate_tokens
 from solarevo.paper_rag.outcomes import OUTCOME_MODES, OUTCOMES_FILE, OutcomeLedger
 from solarevo.paper_rag.queries import rule_queries
 from solarevo.paper_rag.store import PaperKB, build_kb, is_paper_kb
-from solarevo.runtime.sft_export import REASONING_MODES, add_hint_arguments, add_verdict_arguments, convert_trace_file, verdict_options
+from solarevo.runtime.sft_export import add_export_arguments, convert_trace_file, export_options
 from solarevo.runtime.trace_logger import mask_secrets
 from solarevo.verifiers.l2_calibration import CalibrationConfig, CalibrationError, calibrate, summary, with_overrides
 from solarevo.verifiers.l3_filter import DataSource, L3FilterConfig, verify_l3
@@ -73,9 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
     export = commands.add_parser("export-sft", help="convert trace.jsonl to SFT samples")
     export.add_argument("trace")
     export.add_argument("output")
-    export.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
-    add_hint_arguments(export)
-    add_verdict_arguments(export)
+    add_export_arguments(export)
 
     calibration = commands.add_parser("calibrate-l2", help="offline: find the shortest L2 budget that ranks variants of one model like L3")
     calibration.add_argument("--config", required=True, help="calibration settings, YAML or JSON; options below override it")
@@ -267,15 +265,13 @@ def _export_sft(args: argparse.Namespace, components: Components) -> int:
     if output.exists() and output.samefile(trace):
         raise ConfigError("The output would overwrite the trace")
     try:
-        verdicts = verdict_options(args)
+        options = export_options(args)
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
-    if verdicts and output.exists() and output.samefile(verdicts["l3_verdicts"]):
+    if args.l3_verdicts and output.exists() and output.samefile(args.l3_verdicts):
         raise ConfigError("The output would overwrite the verdicts")
     try:
-        count = convert_trace_file(
-            trace, output, reasoning_mode=args.reasoning_mode, strip_external_hints=args.strip_external_hints, hint_leaks=args.hint_leaks, **verdicts
-        )
+        count = convert_trace_file(trace, output, **options)
     except (OSError, ValueError, KeyError) as exc:
         _error(f"{type(exc).__name__}: {exc}")
         return 1

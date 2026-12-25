@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
-from runtime_fixtures import finish, make_context, patch, verify
+from runtime_fixtures import call, finish, make_context, patch, score_baseline, verify
 
 from solarevo.runtime import SolarEvoEnv, TraceLogger
 from solarevo.runtime.llm_client import OpenAIChatClient, to_wire_messages
@@ -72,8 +72,8 @@ class TestRunnerTrace(RunnerTestCase):
         self.assertNotIn("null", self.trace.read_text(encoding="utf-8"))
 
     def test_qwen_trace_splits_think_block(self) -> None:
-        self.run_episode([qwen(finish("exp_0"), body="Submitting.")])
-        assistant = self.records()[0]["segments"][0]["messages"][2]
+        self.run_episode([qwen(score_baseline()), qwen(finish("exp_0"), body="Submitting.")])
+        assistant = self.records()[0]["segments"][1]["messages"][2]
         self.assertEqual((assistant["reasoning"], assistant["content"]), ("why", "Submitting."))
         self.assertEqual(assistant["tool_calls"][0]["function"]["name"], "rollback_or_finish")
 
@@ -127,11 +127,11 @@ class TestSftExport(RunnerTestCase):
         )
 
     def test_reasoning_modes(self) -> None:
-        episode = self.episode([qwen(finish("exp_0"), body="Submitting.")])
+        episode = self.episode([qwen(score_baseline(), body="Measuring.")] + [qwen(finish("exp_0"))])
         field = episode_to_sft_samples(episode, reasoning_mode="field")[0]["messages"][2]
-        self.assertEqual((field["reasoning_content"], field["content"]), ("why", "Submitting."))
+        self.assertEqual((field["reasoning_content"], field["content"]), ("why", "Measuring."))
         dropped = episode_to_sft_samples(episode, reasoning_mode="drop")[0]["messages"][2]
-        self.assertEqual(dropped["content"], "Submitting.")
+        self.assertEqual(dropped["content"], "Measuring.")
         self.assertNotIn("reasoning_content", dropped)
         with self.assertRaises(ValueError):
             episode_to_sft_samples(episode, reasoning_mode="typo")
@@ -139,14 +139,14 @@ class TestSftExport(RunnerTestCase):
     def test_format_error_turns_are_dropped_so_earlier_reasoning_survives(self) -> None:
         malformed = {"id": "c", "type": "function", "function": {"name": "verify_and_run", "arguments": '{"mode": '}}
         episode = self.episode(
-            [deepseek(patch()), {"content": "Done?"}, deepseek(malformed), deepseek(finish("exp_1"))]
+            [deepseek(patch()), {"content": "Done?"}, deepseek(malformed), deepseek(verify("l1")), deepseek(verify("l2")), deepseek(finish("exp_1"))]
         )
-        (sample,) = episode_to_sft_samples(episode)
-        self.assertEqual([m["role"] for m in sample["messages"]], ["system", "user"] + ["assistant", "tool"] * 2)
+        sample, _ = episode_to_sft_samples(episode)
+        self.assertEqual([m["role"] for m in sample["messages"]], ["system", "user"] + ["assistant", "tool"] * 3)
         self.assertEqual(sample["metadata"]["dropped_turns"], 2)
 
     def test_schema_version_mismatch_is_rejected_unless_tools_given(self) -> None:
-        episode = self.episode([deepseek(finish("exp_0"))])
+        episode = self.episode([deepseek(score_baseline()), deepseek(finish("exp_0"))])
         episode["tools_schema_version"] = "other"
         with self.assertRaises(ValueError):
             episode_to_sft_samples(episode)
@@ -154,12 +154,50 @@ class TestSftExport(RunnerTestCase):
         self.assertEqual(episode_to_sft_samples(episode, tools=tools)[0]["tools"], tools)
 
     def test_convert_trace_file(self) -> None:
-        self.episode([deepseek(finish("exp_0"))])
-        self.episode([deepseek(finish("exp_0"))])
+        for _ in range(2):
+            self.episode([deepseek(score_baseline()), deepseek(finish("exp_0"))])
         out = self.root / "sft" / "train.jsonl"
         self.assertEqual(convert_trace_file(self.trace, out), 2)
         rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual([r["loss_mask"] for r in rows], [[0, 0, 1, 0]] * 2)
+        self.assertEqual([r["loss_mask"] for r in rows], [[0, 0, 1, 0]] * 2)  # without the segments that only give up
+
+    def test_refused_calls_stay_as_context_but_are_not_trained_on(self) -> None:
+        episode = self.episode([deepseek(call("read_code", path="nope.py", start_line=1, end_line=9)), deepseek(patch()),
+                                deepseek(verify("l1")), deepseek(verify("l2")), deepseek(finish("exp_1"))])
+        first, _ = episode_to_sft_samples(episode)
+        self.assertEqual(first["loss_mask"], [0, 0, 0, 0, 1, 0, 1, 0, 1, 0])
+        self.assertEqual((first["metadata"]["masked_turns"], first["metadata"]["dropped_turns"]), (1, 0))
+        self.assertEqual(episode["segments"][0]["messages"][2]["loss_mask"], 1)  # the trace itself is not changed
+
+    def test_a_failed_check_is_still_trained_on(self) -> None:
+        """Only malformed calls are masked; an L1 failure is a normal step of the research."""
+        broken = patch("def broken(:\n")
+        episode = self.episode([deepseek(broken), deepseek(verify("l1")), deepseek(patch()), deepseek(verify("l1")),
+                                deepseek(verify("l2")), deepseek(finish("exp_2"))])
+        self.assertEqual(episode_to_sft_samples(episode)[0]["metadata"]["masked_turns"], 0)
+
+    def test_a_segment_of_refused_calls_only_is_no_sample(self) -> None:
+        episode = self.episode([deepseek(score_baseline()), deepseek(finish("exp_0"))])
+        reply = episode["segments"][1]["messages"][3]
+        reply["content"] = json.dumps({"ok": False, "failure_tag": "FORMAT_ERR"})
+        self.assertEqual(len(episode_to_sft_samples(episode)), 1)
+
+    def test_idle_trajectories_are_left_out_unless_asked_for(self) -> None:
+        self.episode([deepseek(score_baseline()), deepseek(finish("exp_0"))])
+        useful = self.records()[0]
+        untried = {**useful, "n_l2_runs": 0}
+        tuned = {**untried, "n_hpo_runs": 1}
+        won = {**useful, "best_exp_id": "exp_1"}
+        old = {key: value for key, value in untried.items() if key != "n_l2_runs"}
+        spent = json.loads(json.dumps(useful).replace('\\"remaining_trials\\":2', '\\"remaining_trials\\":0'))
+        self.assertNotEqual(spent, useful)
+        out = self.root / "sft.jsonl"
+        for name, episode, count in (("useful", useful, 1), ("untried", untried, 0), ("tuned", tuned, 1), ("won", won, 2),
+                                     ("old trace", old, 1), ("spent", spent, 2)):
+            with self.subTest(name):
+                self.trace.write_text(json.dumps(episode) + "\n", encoding="utf-8")
+                self.assertEqual(convert_trace_file(self.trace, out), count)
+                self.assertEqual(convert_trace_file(self.trace, out, drop_idle=False), 2)
 
 
 if __name__ == "__main__":
