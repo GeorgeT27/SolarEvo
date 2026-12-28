@@ -17,6 +17,7 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .code_outline import build_code_outline
 from .context import CONFIG_FILE, SCORE_FIELDS, ExperimentNode, HpoSpaceError, ToolContext
 from .protocol import (
     DIAGNOSIS_SECTIONS,
@@ -209,7 +210,12 @@ def apply_patch(
             return _fail(ctx, "MISSING_TARGET_BLOCK", "target_block is required when mode='replace_block'.")
         count = old_text.count(target_block)
         if count == 0:
-            return _fail(ctx, "TARGET_NOT_FOUND", "target_block not found verbatim in file.")
+            total_lines = len(old_text.splitlines())
+            extra: Dict[str, Any] = {"total_lines": total_lines, "hint": "Use read_code on the relevant line range first."}
+            rel = resolved.relative_to(ctx.workspace_root).as_posix()
+            if outline := build_code_outline(ctx.workspace_root, [(rel, total_lines)]):
+                extra["outline"] = outline
+            return _fail(ctx, "TARGET_NOT_FOUND", "target_block not found verbatim in file.", extra=extra)
         if count > 1:
             return _fail(
                 ctx,

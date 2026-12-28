@@ -33,9 +33,10 @@ _COMPATIBLE_SCHEMA_VERSIONS = {
     "sha256:1dc26234599001bb",  # before apply_patch(target_region)
     "sha256:16523096e60aa063",  # before verify_and_run(mode='l2_hpo', hpo_space)
     "sha256:90d4982236ff6ea9",  # its descriptions named exp_m6 as an example path
+    "sha256:946425cbf4c20f30",  # before its descriptions were shortened
 }
 _EPISODE_KEYS = ("episode_id", "station_id", "split_group", "model", "prompt_version", "best_exp_id", "policy",
-                 "delta_arch", "delta_hpo", "n_l2_runs", "n_hpo_runs", "hpo_trials_total")
+                 "delta_arch", "delta_hpo", "n_l2_runs", "n_hpo_runs", "hpo_trials_total", "compact_tool_history")
 
 
 def episode_to_sft_samples(
@@ -72,6 +73,10 @@ def episode_to_sft_samples(
         recorded, current = episode.get("tools_schema_version"), tools_schema_version(tools)
         if recorded != current and recorded not in _COMPATIBLE_SCHEMA_VERSIONS:
             raise ValueError(f"Trace used tool schemas {recorded}, current are {current}; pass the original `tools`.")
+
+    if episode.get("compact_tool_history"):
+        logger.warning("Episode %s was collected with compact_tool_history: the model saw shortened tool results, "
+                       "but its samples contain the full ones", episode.get("episode_id"))
 
     samples = []
     hint_metas: List[Dict[str, Any]] = []  # a citation can come from any earlier segment, through the lineage table

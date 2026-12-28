@@ -73,6 +73,8 @@ class EpisodeConfig:
     max_turns: int = 60
 
     policy: str = "dual_track"  # "base" is the plain prompt without ledger and attribution, for comparison
+    include_code_outline: bool = True  # classes and functions of the model code with their lines, in each prompt
+    compact_tool_history: bool = False  # shorten old tool results in the requests; for inference with a small context only
     paper_kb: Optional[str] = None  # directory of paper cards, or an offline PaSa knowledge base (with papers.sqlite)
     paper_outcomes: str = "read"  # off | read | write paper_outcomes.jsonl of a PaSa knowledge base; off outside held_in
     enable_sensitivity_probe: bool = False
@@ -331,9 +333,10 @@ def run_episode(
         }
         hints = config.hint_source(episode_id)
         context = ResearchContext(noise=noise, probe=baseline.extras.get("probe"), hints=hints, notes=config.policy != "base")
-        env = SolarEvoEnv(ctx, metadata=metadata, system_prompt=system_prompt, max_steps=config.max_turns, context_provider=context)
+        env = SolarEvoEnv(ctx, metadata=metadata, system_prompt=system_prompt, max_steps=config.max_turns, context_provider=context,
+                          include_code_outline=config.include_code_outline)
         try:
-            record = OpenAIRunner(env, client, trace).run()
+            record = OpenAIRunner(env, client, trace, compact_tool_history=config.compact_tool_history).run()
             _settle_hints(context, ctx, env, episode_id)
         finally:
             if callable(getattr(hints, "close", None)):

@@ -82,6 +82,7 @@ def render_user_prompt(
     context: PromptContext = PromptContext(),
     model_dir: Optional[str] = None,
     files: Sequence[Tuple[str, int]] = (),
+    code_outline: str = "",
 ) -> str:
     parts = []
     if baseline_diagnosis:
@@ -102,6 +103,8 @@ def render_user_prompt(
         core = " and ".join(path for path, _ in files if path.removeprefix(model_dir) in CORE_FILES)
         reads = f"L1 and L2 training starts from {core}; any other file matters only if the code there uses it.\n" if core else ""
         parts.append(f"Model directory, the only writable one: {model_dir}\n{reads}Its files; use these paths as they are:\n{listing}")
+    if code_outline:
+        parts.append(code_outline)
     parts = [neutralize_markers(part) for part in parts]
     if context.external_hints:
         parts.append(wrap_block(context.external_hints.text))
