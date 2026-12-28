@@ -320,7 +320,7 @@ class TestRolloutTree(TreeCase):
         self.world.by_code = {"a": 0.01, "b": 0.05, "c": 0.02, "d": 0.03}  # the second level is worse than n_1_1
         summary = self.tree(branch_factor=2, keep_mutable=True)
         kept = self.runs / "t/artifacts/exp_m6"
-        self.assertEqual((summary["best_node_id"], summary["artifact_path"]), ("n_1_1", str(kept)))
+        self.assertEqual((summary["best_node_id"], summary["artifact_path"]), ("n_1_1", str(kept.resolve())))
         self.assertEqual((kept / "transformer_models.py").read_text(), code("b"))
         self.assertEqual(sorted(os.listdir(self.runs)), ["baseline_cache", "t", "tree_trace.jsonl"])
         self.assertEqual(os.listdir(self.runs / "t"), ["artifacts"])
