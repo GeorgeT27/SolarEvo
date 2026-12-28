@@ -76,7 +76,7 @@ class _Record:
 class WorkspaceManager:
     """Creates, verifies and deletes isolated workspaces for one source repository.
 
-    ``create`` / ``cleanup`` / ``verify_frozen`` are thread-safe. ``session`` (or ``with manager as ws``)
+    ``create`` / ``fork_workspace`` / ``cleanup`` / ``verify_frozen`` are thread-safe. ``session`` (or ``with manager as ws``)
     cleans up automatically. The manifests used by ``verify_frozen`` live only in this object's memory,
     so code running inside a workspace cannot rewrite them.
 
@@ -140,6 +140,40 @@ class WorkspaceManager:
 
     def create(self, episode_id: Optional[str] = None) -> Path:
         """Build a workspace and return its root. An existing episode directory is never reused."""
+        return self._create(episode_id, self._build)
+
+    def fork_workspace(
+        self, source_workspace: PathLike, episode_id: Optional[str] = None, *, snapshot_dir: Optional[PathLike] = None
+    ) -> Path:
+        """Build an independent workspace from one of this manager's, for a branch of its episode.
+
+        The model code is that of ``snapshot_dir`` (``ExperimentNode.snapshot_dir``) if given, else the current
+        one. Links that leave the workspace are dropped from the current code, as in ``create``; a snapshot
+        never contains any, so one that does is refused.
+
+        Raises:
+            FrozenIntegrityError: The frozen code of ``source_workspace`` was changed; nothing is created.
+            WorkspaceError: Not a workspace of this manager, or no usable model code.
+        """
+        source, record = self._lookup(source_workspace)
+        self.verify_frozen(source)
+        boundary = source if snapshot_dir is None else Path(snapshot_dir).resolve()
+        mutable = boundary / self.mutable_rel
+        if not mutable.is_dir() or mutable.resolve() != mutable:
+            raise WorkspaceError(f"No model code to fork: {mutable} is not a real directory.")
+        if snapshot_dir is not None:
+            for path in mutable.rglob("*"):
+                if path.is_symlink() and not _is_inside(Path(os.path.realpath(path)), mutable):
+                    raise WorkspaceError(f"Refusing the snapshot: {path} is a link out of it.")
+
+        def build(root: Path) -> None:
+            self._build(root, frozen_from=source, mutable_from=mutable, mutable_boundary=boundary)
+
+        return self._create(episode_id, build, expected=record.manifest)
+
+    def _create(
+        self, episode_id: Optional[str], build: Callable[[Path], None], expected: Optional[Mapping[str, str]] = None
+    ) -> Path:
         if episode_id is None:
             episode_id = f"ep_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}"
         elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", episode_id):
@@ -156,8 +190,10 @@ class WorkspaceManager:
         # Build under another name, so that `workspace` is complete whenever it exists, even after SIGKILL.
         partial = episode_dir / ".workspace.partial"
         try:
-            self._build(partial)
+            build(partial)
             manifest = self._scan_frozen(partial)
+            if expected is not None:  # the source may have changed while it was copied
+                _compare_frozen(expected, manifest)
             partial.rename(workspace)
             record = _Record(_identity(workspace), manifest)
         except BaseException:
@@ -167,11 +203,20 @@ class WorkspaceManager:
             self._records[workspace] = record
         return workspace
 
-    def _build(self, root: Path) -> None:
+    def _build(
+        self,
+        root: Path,
+        *,
+        frozen_from: Optional[Path] = None,
+        mutable_from: Optional[Path] = None,
+        mutable_boundary: Optional[Path] = None,
+    ) -> None:
+        """Copy from the source repo, or for a fork from another workspace and maybe a snapshot."""
+        frozen_from = frozen_from or self.source_repo
         root.mkdir()
         for rel in self._frozen_dirs:
-            _copy_tree(self.source_repo / rel, root / rel, self.source_repo)
-        _copy_tree(self.source_repo / self._alias_rel, root / self.mutable_rel, self.source_repo)
+            _copy_tree(frozen_from / rel, root / rel, frozen_from)
+        _copy_tree(mutable_from or self.source_repo / self._alias_rel, root / self.mutable_rel, mutable_boundary or self.source_repo)
         (root / self._alias_rel).symlink_to(PurePosixPath(self.mutable_rel).name, target_is_directory=True)
         for rel, target in self._links.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -234,13 +279,7 @@ class WorkspaceManager:
         ``PYTHONPYCACHEPREFIX`` if planted bytecode is a concern.
         """
         workspace, record = self._lookup(workspace_root)
-        current = self._scan_frozen(workspace)
-        expected = record.manifest
-        modified = sorted(rel for rel in expected.keys() & current.keys() if expected[rel] != current[rel])
-        added = sorted(current.keys() - expected.keys())
-        deleted = sorted(expected.keys() - current.keys())
-        if modified or added or deleted:
-            raise FrozenIntegrityError(modified, added, deleted)
+        _compare_frozen(record.manifest, self._scan_frozen(workspace))
 
     def _scan_frozen(self, root: Path) -> Dict[str, str]:
         """Map each protected file to its digest and each link to its target."""
@@ -419,6 +458,14 @@ class BaselineCache:
 
 def _is_inside(path: PurePosixPath, parent: PurePosixPath) -> bool:
     return path == parent or parent in path.parents
+
+
+def _compare_frozen(expected: Mapping[str, str], current: Mapping[str, str]) -> None:
+    modified = sorted(rel for rel in expected.keys() & current.keys() if expected[rel] != current[rel])
+    added = sorted(current.keys() - expected.keys())
+    deleted = sorted(expected.keys() - current.keys())
+    if modified or added or deleted:
+        raise FrozenIntegrityError(modified, added, deleted)
 
 
 def _clean_relative(name: str) -> str:

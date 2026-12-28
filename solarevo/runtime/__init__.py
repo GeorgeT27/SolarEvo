@@ -6,7 +6,7 @@ Nothing imported here touches HTTP or the OpenAI SDK, so veRL rollout workers ca
 """
 
 from .env import FoldedSegment, SolarEvoEnv
-from .messages import normalize_assistant_message, split_reasoning
+from .messages import normalize_assistant_message, prompt_sha256, split_reasoning
 from .trace_logger import TraceLogger
 
 __all__ = [
@@ -14,5 +14,6 @@ __all__ = [
     "SolarEvoEnv",
     "TraceLogger",
     "normalize_assistant_message",
+    "prompt_sha256",
     "split_reasoning",
 ]
