@@ -22,7 +22,7 @@ import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget, reward_telemetry
+from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget, build_code_outline, reward_telemetry
 
 from .messages import compact_json, drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
 from .prompts import BUDGET_USED_UP, NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, PromptContext, render_lineage_row, render_user_prompt
@@ -91,6 +91,7 @@ class SolarEvoEnv:
         max_no_tool_turns: Consecutive turns without a tool call that end the episode.
         context_provider: Called with the segments so far before each prompt; adds notes and hints to it. If
             it fails, the error is logged and the prompt goes out without them.
+        include_code_outline: List the classes and functions of the model code with their lines in each prompt.
     """
 
     def __init__(
@@ -102,6 +103,7 @@ class SolarEvoEnv:
         max_steps: int = 60,
         max_no_tool_turns: int = 3,
         context_provider: Optional[ContextProvider] = None,
+        include_code_outline: bool = True,
     ) -> None:
         self._context = context
         self.metadata = dict(metadata or {})
@@ -109,6 +111,7 @@ class SolarEvoEnv:
         self.max_steps = max_steps
         self.max_no_tool_turns = max_no_tool_turns
         self._context_provider = context_provider
+        self._include_code_outline = include_code_outline
         self._ctx: Optional[ToolContext] = None
         self._done = True
 
@@ -327,7 +330,7 @@ class SolarEvoEnv:
             return None  # a malformed call, or the tool refusing to re-check a version that passed
 
         self._l1_failures += 1
-        self._last_l1_error = _summarize_error(str((response.error or {}).get("message", "")))
+        self._last_l1_error = summarize_error(str((response.error or {}).get("message", "")))
         if ctx.used_trials >= ctx.max_trials:
             return "trial_budget_exhausted"  # nothing left to verify for; only finish was useful
         if self._l1_failures > ctx.max_l1_retries:
@@ -370,6 +373,7 @@ class SolarEvoEnv:
         self._token_ids: List[Optional[List[int]]] = []
         context = self._prompt_context()
         self._hints_meta = context.external_hints.meta if context.external_hints else None
+        files = ctx.list_files(ctx.model_dir) if ctx.model_dir else []
         user_prompt = render_user_prompt(
             baseline_diagnosis=ctx.diagnoses.get("exp_0"),
             lineage_rows=[
@@ -382,7 +386,8 @@ class SolarEvoEnv:
             restore_note=self._restore_note,
             context=context,
             model_dir=ctx.model_dir,
-            files=ctx.list_files(ctx.model_dir) if ctx.model_dir else (),
+            files=files,
+            code_outline=build_code_outline(ctx.workspace_root, files) if self._include_code_outline else "",
         )
         self._restore_note = None
         self._messages: List[Dict[str, Any]] = [
@@ -454,7 +459,7 @@ class SolarEvoEnv:
         return self.ctx.final_exp_id or self.ctx.best_exp_id()
 
 
-def _summarize_error(message: str) -> str:
+def summarize_error(message: str) -> str:
     """One line: the headline, or the exception line at the end of a bare traceback."""
     lines = [line.strip() for line in message.splitlines() if line.strip()]
     if not lines:
