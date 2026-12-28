@@ -8,6 +8,7 @@ Lightweight, white-box Auto-Research harness (`tsa_lite`) for photovoltaic forec
 - [03_AUTORESEARCH_POLICY_SPEC.md](doc/03_AUTORESEARCH_POLICY_SPEC.md) — Error attribution, region ledger, dual-track policy, paper cards and experience stripping.
 - [02_PHASE2_TO_4_ROADMAP.md](doc/02_PHASE2_TO_4_ROADMAP.md) — Phase 2 (`PV-AutoRes-Bench`), Phase 3 (SGPO + Experience Stripping), and Phase 4 (`Qwen3-8B` SFT/DPO + Fold/ReSum-GRPO).
 - [05_L2_CALIBRATION_L3_FILTER_DESIGN.md](doc/05_L2_CALIBRATION_L3_FILTER_DESIGN.md) — Offline L2 budget calibration per model (`calibrate-l2`) and L3 review of traces before SFT export (`verify-l3`).
+- [07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md](doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md) — AST code outline / schema compression, `SolarEvoEnv.fork`, concurrent tree rollout (`run-tree`), same-parent DPO export (`export-dpo`), and Tree-GRPO/GiGPO dual-level advantage kernel.
 
 ## Usage
 ```bash
