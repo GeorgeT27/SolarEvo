@@ -1,7 +1,7 @@
 """Command line of SolarEvo: ``solarevo run | batch | check-env | build-paper-kb | check-paper-kb | export-sft |
-calibrate-l2 | verify-l3``.
+calibrate-l2 | verify-l3 | run-tree``.
 
-Only parses arguments and prints; the work is in ``solarevo.episode`` and ``solarevo.check_env``.
+Only parses arguments and prints; the work is in ``solarevo.episode``, ``solarevo.tree`` and ``solarevo.check_env``.
 Results go to stdout as one JSON object per line, progress and errors to stderr.
 
 Exit codes: 0 success, 1 an episode or check failed, 2 wrong usage, 128 + n stopped by signal n.
@@ -30,6 +30,7 @@ from solarevo.paper_rag.queries import rule_queries
 from solarevo.paper_rag.store import PaperKB, build_kb, is_paper_kb
 from solarevo.runtime.sft_export import add_export_arguments, convert_trace_file, export_options
 from solarevo.runtime.trace_logger import mask_secrets
+from solarevo.tree import TreeSearchConfig, run_tree
 from solarevo.verifiers.l2_calibration import CalibrationConfig, CalibrationError, calibrate, summary, with_overrides
 from solarevo.verifiers.l3_filter import DataSource, L3FilterConfig, verify_l3
 from solarevo.verifiers.offline_runs import Budget
@@ -107,6 +108,23 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--workers", type=int, default=1, help="trainings at the same time")
     verify.add_argument("--gpus", help="spread trainings over these devices, e.g. 0,1")
     verify.add_argument("--out", required=True, help="verdicts, JSON lines; an existing file is continued")
+
+    tree = commands.add_parser("run-tree", help="grow one tree of experiments, with several branches from each version")
+    tree.add_argument("--config", help="tree and episode settings, YAML or JSON; the episode's may be under 'episode'; options below override it")
+    shape = tree.add_argument_group("tree settings", argument_default=argparse.SUPPRESS)
+    shape.add_argument("--tree-mode", dest="mode", choices=["rollout_tree", "inference_funnel"],
+                       help="rollout_tree (default) keeps all siblings for training data; inference_funnel trains only the best candidates")
+    shape.add_argument("--max-depth", type=int, help="levels of trials (default: 2)")
+    shape.add_argument("--branch-factor", type=int, help="rollout_tree: branches per version (default: 4)")
+    shape.add_argument("--beam-width", type=int, help="rollout_tree: versions of a level to go on from (default: 1)")
+    shape.add_argument("--max-total-l2", dest="max_total_l2_runs", type=int, help="L2 runs and HPO searches of the whole tree (default: 10)")
+    shape.add_argument("--candidate-patches", type=int, help="inference_funnel: candidates per level (default: 3)")
+    shape.add_argument("--eval-top-k", type=int, help="inference_funnel: candidates that get an L2 run (default: 1)")
+    shape.add_argument("--branch-temperature", type=float, help="sampling temperature of the branches")
+    shape.add_argument("--workers", dest="branch_workers", type=int, help="branches at the same time (default: 4); L2 runs one at a time per GPU")
+    shape.add_argument("--gpus", help="devices for the L2 runs, e.g. 0,1")
+    shape.add_argument("--tree-out", help="default: <runs-root>/tree_trace.jsonl")
+    _add_episode_options(tree)
     return parser
 
 
@@ -125,6 +143,10 @@ def _add_episode_options(parser: argparse.ArgumentParser) -> None:
     options.add_argument("--reasoning-field", help="field that returns earlier reasoning: reasoning_content (DeepSeek), reasoning (vLLM), none")
     options.add_argument("--max-trials", type=int)
     options.add_argument("--policy", choices=list(POLICIES), help="dual_track (default), or base for the plain prompt")
+    options.add_argument("--include-code-outline", action=argparse.BooleanOptionalAction,
+                         help="list the classes and functions of the model code in each prompt (default: yes)")
+    options.add_argument("--compact-tool-history", action=argparse.BooleanOptionalAction,
+                         help="shorten old tool results in the requests; for inference with a small context only (default: no)")
     options.add_argument("--paper-kb", help="paper cards or an offline PaSa knowledge base (with papers.sqlite) to show to the model")
     options.add_argument("--paper-outcomes", choices=OUTCOME_MODES,
                          help="use (read) or also record (write) what shown papers gained; held_in episodes only (default: read)")
@@ -149,7 +171,7 @@ def main(argv: Optional[Sequence[str]] = None, *, components: Components = Compo
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     logging.getLogger("solarevo").setLevel(logging.INFO)
     command = {"run": _run, "batch": _batch, "check-env": _check_env, "build-paper-kb": _build_paper_kb, "check-paper-kb": _check_paper_kb,
-               "export-sft": _export_sft, "calibrate-l2": _calibrate_l2, "verify-l3": _verify_l3}[args.command]
+               "export-sft": _export_sft, "calibrate-l2": _calibrate_l2, "verify-l3": _verify_l3, "run-tree": _run_tree}[args.command]
     try:
         with _sigterm_as_exception():
             return command(args, components)
@@ -177,6 +199,26 @@ def _run(args: argparse.Namespace, components: Components) -> int:
             _error(f"{type(exc).__name__}: {exc}", keys.values())
             return 1
     _print(summary)
+    return 0
+
+
+def _run_tree(args: argparse.Namespace, components: Components) -> int:
+    values = _read_file(args.config) if args.config else {}
+    if not isinstance(values, dict):
+        raise ConfigError(f"{args.config} must be a mapping")
+    given = {name: value for name, value in vars(args).items() if name in TreeSearchConfig.__dataclass_fields__}
+    episode = _overrides(args)
+    if isinstance(values.get("episode"), dict):
+        episode = {"episode": {**values["episode"], **episode}}
+    config = TreeSearchConfig.from_mapping({**values, **given, **episode})
+    config.validate()
+    with _api_keys([config.episode.api_key_env]) as keys:
+        try:
+            summary = run_tree(config, components, api_key=keys[config.episode.api_key_env])
+        except Exception as exc:
+            _error(f"{type(exc).__name__}: {exc}", keys.values())
+            return 1
+        _print(summary, keys.values())
     return 0
 
 
