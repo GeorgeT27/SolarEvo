@@ -4,7 +4,7 @@
 
 ## Round
 
-Round 003（与 `.agent/spec.md` 一致）
+Round 004（与 `.agent/spec.md` 一致）
 
 ## Status
 
@@ -12,62 +12,59 @@ DONE
 
 ## Branch & Commit SHA
 
-- Branch: `agent/r003-tree-runner`
-- Commit: `bc325db096721a17f7c8b938c4442309dcca2bfa`
+- Branch: `agent/r004-tree-dpo-advantage`
+- Commit: `a650ba1fb12b1dca1bae35c78a279f6fcf4bcce4`
 
 ## Changed Files
 
-- `solarevo/tree/config.py`：`TreeSearchConfig`，支持平铺与嵌套两种写法。
-- `solarevo/tree/schema.py`：`solarevo-tree/1` 的 `TreeNode` / `TreeRecord`，不输出 `null`。
-- `solarevo/tree/runner.py`：`run_tree`，含 `rollout_tree` 与 `inference_funnel`、全树 L2 配额、GPU 排队、择优、清理与论文结算。
-- `solarevo/tree/__init__.py`：导出公共接口。
-- `solarevo/cli.py`：新增 `run-tree`，以及 `--[no-]include-code-outline`、`--[no-]compact-tool-history`。
-- `tests/test_tree_runner.py`：新建 37 个离线测试。
-
-`solarevo/episode.py` 未改动，其内部函数直接导入复用。
+- `solarevo/tree/advantage.py`：新建 `compute_tree_advantages`、`default_leaf_reward`、`NodeAdvantage`、`AdvantageBatch`、`RewardWeights`。
+- `solarevo/tree/dpo_export.py`：新建 `pair_score`、`tree_to_dpo_pairs`、`convert_tree_file`。
+- `solarevo/tree/__init__.py`：导出上述接口。
+- `solarevo/tree/runner.py`：删除 `_with_own_state`，改用 `ResearchContext.clone()`。
+- `solarevo/autoresearch/research_context.py`：新增公开方法 `clone()`。
+- `solarevo/runtime/sft_export.py`：识别 `solarevo-tree/1`；新增 `--all-winning-branches`；schema 版本检查抽成 `current_tools` 供 DPO 复用。
+- `solarevo/cli.py`：新增 `export-dpo`；`export-sft` 与它共用路径检查。
+- `tests/test_tree_runner.py`：只改了 `kept.resolve()` 一处断言。
+- `tests/test_tree_advantage_and_dpo.py`：新建 35 个离线测试，含真实 `run_tree` 轨迹到三个导出端的贯通测试。
+- `doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md`：更新顶部状态，回填第 8 节。
 
 ## Acceptance Output
 
-1. 系统 `python3`（无 numpy），原样执行：
+1. 临时虚拟环境（numpy、pandas、pyarrow、optuna、torch CPU），完整单进程 discover：
+
+```text
+$ python -m unittest discover -s tests -v
+Ran 650 tests in 135.406s
+OK (skipped=31)
+```
+
+2. 系统 `python3`（无 numpy），原样执行：
 
 ```text
 $ python3 -m unittest discover -s tests -v
 ERROR: test_paper_kb   (ModuleNotFoundError: No module named 'numpy')
 ERROR: test_pasa_hints (ModuleNotFoundError: No module named 'numpy')
-Ran 572 tests in 149.967s
+Ran 607 tests in 120.606s
 FAILED (errors=2, skipped=89)
 ```
 
-这 2 个错误与前两轮的基线相同，与本轮改动无关。
+这 2 个错误与前三轮的基线相同，与本轮改动无关。
 
-2. 临时虚拟环境（numpy、pandas、pyarrow、optuna、torch CPU），最终代码按模块分进程执行全部 24 个测试文件：
+以上两次执行之后，只改过 `tests/test_tree_advantage_and_dpo.py` 中一处测试数据和一处换行；该文件已在两个环境中单独重跑，35 个测试均通过，没有再重跑完整 discover。
 
-```text
-total: Ran 615 tests, 全部 OK (skipped=31)
-```
-
-**最终代码没有在虚拟环境里跑过单进程的完整 discover。** 定稿前跑过一次（613 个测试），有 1 个 ERROR：`test_sensitivity_probe...test_timeout_kills_the_whole_group`。当时两套测试同时占用 2 个 CPU。该用例对计时敏感，此前也只在高负载下失败，在上面的最终执行中通过。请评审时在空闲机器上复跑一次 discover。
-
-另在临时副本中做了 20 个变异，其中 5 个最初未被发现；补强测试并去掉一行冗余代码后，这 5 个均能发现。
-
-全部测试都使用假的 LLM / L1 / L2，**没有在真实 GPU、真实模型或真实数据上运行过**。
+另在临时副本中做了 26 个变异，最终全部能被新测试发现。全部测试均为离线，**没有用真实模型产生的树轨迹验证过**。
 
 ## Risks / Blockers
 
-无阻塞。规范未写明、由我决定的行为：
+无阻塞。请重点评审：
 
-- **配额**：一次 L2（含其多种子确认）计 1，一次 HPO 搜索也计 1，两者之和不超过 `max_total_l2_runs`。配额用尽后不再展开下一层。
-- **GPU**：`_GpuPool` 只选卡、不排队，因此另加信号量，保证每卡同时只有一个训练；`gpus` 为空时全树串行训练。
-- **单 trial 分支**：`episode.max_trials` 与 `episode.hpo_trial_cost` 在树搜索中不生效。`max_turns` 按单个分支计。
-- **PaSaHints 状态按路径隔离**：展开节点时复制其父路径的已展示论文与次数，因此 beam 之间互不影响。这里读取了 `ResearchContext._source` 私有属性，因为 `autoresearch/` 本轮禁止修改；以后可改为公开的复制方法。
-- **漏斗中未入选的候选**：`fold_reason` 记为新值 `not_selected`。待执行的 L2 调用不写入 segment；若该候选尚无任何已执行动作，则没有 `segment` 字段。同一轮里 L1 与 L2 一起调用时，会在 L2 前拆成两轮，所以漏斗轨迹不是原样的模型输出。
-- **漏斗择优**没有使用“避免重复历史失败假设”这一条（doc 07）：目前只做代码去重与 `target_region` / `action_type` 多样性。
-- **论文结算**只在 `rollout_tree` 正常结束且最优节点不是 root 时进行，只计 root 到最优节点的路径。
-- **无代码改动的节点**不参与择优；HPO 节点例外，因为它可能只调了训练参数。只调训练参数的最优 HPO 节点，其 `artifacts` 只有代码，不含这些参数。
-- **`expand_on_no_gain=True`** 时，无增益层从得分最高的可信节点继续，`best_node_id` 仍为 `root`。
-- **全部分支失败**时 `run_tree` 抛 `RuntimeError`（CLI 退出码 1），轨迹仍会写出。
-- TreeRecord 多一个可选字段 `compact_tool_history`（仅为 `true` 时输出），表示模型看到的是压缩视图。
-
-给 Round 004 的提醒：兄弟节点的 `exp_id` 会重复（各自从父节点计数），须用 `node_id` 区分；因配额耗尽而未训练的节点带 `failure_tag=BUDGET_EXHAUSTED`，不应当作负样本。
-
-`doc/07` 第 8 节的回填不在本轮允许路径内，未改。
+- **奖励常数是我定的**：doc 02 只给出 γ 与 ρ 的参考值，其余（`gain_cap=5`、`hpo_cap=2`、`c_L2=0.05`、`c_hpo=0.1`、`λ_fail=2`）没有依据可循，未经训练验证。`λ_fail` 不取 1，否则崩溃会优于“跑通但跌分”。
+- **奖励缺两项**：`R_align` 与参数量成本不计，因为树轨迹没有相应字段。
+- **奖励函数签名**按 spec 为 `(node, path_nodes, tree)`，doc 4.3 写的是 `(node, tree)`；第 4.3 节不在允许修改范围内，未改。
+- **`local_signal="marginal_gain"`**：L1 失败等没有增益的节点不参与组内比较，局部优势为 0；它们仍受全局优势惩罚。
+- **DPO 样本没有 `loss_mask`**：`chosen` / `rejected` 含工具返回消息，以及被拒绝（`FORMAT_ERR`）的调用。训练端须屏蔽 `role == "tool"` 的 token；是否要在 JSONL 中附带 mask，请 Gemini 决定。
+- **`l1_passed == False` 的范围**：从未做过 L1 检查就回滚的补丁也是 `False`，按 doc 4.2 的定义计 -1.0，会成为负例。
+- **提示不一致的兄弟组**：优势计算按 spec 抛 `ValueError`；DPO 导出则跳过该组并告警，以免一棵坏树中断整个文件。除哈希外还比对提示原文。
+- **引用论文提示的节点**在配对前剔除，由次优节点顶替，而不是丢弃整对；祖先节点的提示也会检查。
+- **`--l3-verdicts` 与树轨迹**：`verify-l3` 不处理树轨迹，因此同时使用时树会因没有裁决而全部被排除。
+- 文档第 8 节中，Round 004 的 `[偏离]` 条目注明为“随本轮提交评审”，尚未视为已批准。
