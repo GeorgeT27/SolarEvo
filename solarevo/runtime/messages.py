@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 _THINK_BLOCK = re.compile(r"<(think|thought)>(.*?)</\1>", re.DOTALL)
 _LEADING_THINK_BLOCK = re.compile(r"\s*<(think|thought)>.*?</\1>", re.DOTALL)
@@ -44,6 +44,14 @@ def tools_schema_version(schemas: List[Dict[str, Any]]) -> str:
     """Content hash identifying the exact tool schemas a trajectory was collected with."""
     canonical = json.dumps(schemas, sort_keys=True, ensure_ascii=False)
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def prompt_sha256(messages: Sequence[Dict[str, Any]]) -> str:
+    """Hash of the [system, user] prompt that opens a segment: equal for siblings that started from the same prompt."""
+    prompt = [{"role": message["role"], "content": message["content"]} for message in messages[:2]]
+    if [message["role"] for message in prompt] != ["system", "user"]:
+        raise ValueError("A segment must begin with a system and a user message.")
+    return "sha256:" + hashlib.sha256(compact_json(prompt).encode("utf-8")).hexdigest()
 
 
 def split_reasoning(text: str) -> Tuple[str, str]:

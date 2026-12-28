@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import threading
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -111,6 +112,7 @@ class SolarEvoEnv:
         self.max_steps = max_steps
         self.max_no_tool_turns = max_no_tool_turns
         self._context_provider = context_provider
+        self._provider_lock = threading.Lock()  # shared with the forks that share the provider
         self._include_code_outline = include_code_outline
         self._ctx: Optional[ToolContext] = None
         self._done = True
@@ -125,7 +127,68 @@ class SolarEvoEnv:
             self._ctx = self._context
         else:
             self._ctx = self._context()
-        self._registry = ToolRegistry(self._ctx)
+        self._start()
+        self._open_segment()
+        return self.messages
+
+    def fork(
+        self,
+        child_ctx: ToolContext,
+        *,
+        metadata: Optional[Dict[str, Any]] = None,
+        context_provider: Optional[ContextProvider] = None,
+        prompt_context: Optional[PromptContext] = None,
+        max_steps: Optional[int] = None,
+    ) -> "SolarEvoEnv":
+        """A running environment for a branch of this episode, with its first segment open: do not ``reset`` it.
+
+        Args:
+            child_ctx: From ``self.ctx.fork_to(...)``.
+            metadata: Updates a copy of this environment's metadata, e.g. with an episode_id of its own.
+            context_provider: Default: the one of this environment, called by one fork at a time. A stateful
+                one is still shared by the later segments of all siblings; give each its own to separate them.
+            prompt_context: For the first prompt. Default: what this environment's current prompt was made
+                with, unless there is a new provider. So siblings with equal contexts start with equal
+                prompts (``prompt_sha256``). It describes the current version; pass another one with a
+                ``child_ctx`` that starts elsewhere.
+            max_steps: Counted from the fork. Default: that of this environment.
+
+        Raises:
+            RuntimeError: The episode is not running, or its current segment already has turns.
+            ValueError: ``child_ctx`` is not a fork of this environment's context.
+        """
+        if self._done or self._token_ids:
+            raise RuntimeError("Can only fork a running SolarEvoEnv at a clean segment boundary")
+        if child_ctx is self.ctx:
+            raise ValueError("The child needs a context of its own; see ToolContext.fork_to.")
+        if missing := sorted(self._lineage_parents.keys() - child_ctx.lineage.keys()):
+            raise ValueError(f"child_ctx lacks the experiments {missing}; make it with ToolContext.fork_to.")
+        child = SolarEvoEnv(
+            child_ctx,
+            metadata=copy.deepcopy({**self.metadata, **(metadata or {})}),
+            system_prompt=self.system_prompt,
+            max_steps=self.max_steps if max_steps is None else max_steps,
+            max_no_tool_turns=self.max_no_tool_turns,
+            context_provider=self._context_provider if context_provider is None else context_provider,
+            include_code_outline=self._include_code_outline,
+        )
+        if context_provider is None:
+            child._provider_lock = self._provider_lock
+            prompt_context = prompt_context or self._current_prompt_context
+        child._ctx = child_ctx
+        child._start()
+        child._lineage_parents = dict(self._lineage_parents)
+        child._visible_exp_ids = self._visible_exp_ids | {child_ctx.current_exp_id}
+        child._segments = copy.deepcopy(self._segments)
+        child._fork_segment_offset = len(self._segments)
+        if child_ctx.current_exp_id == self.ctx.current_exp_id:
+            child._restore_note = self._current_restore_note
+        child._open_segment(prompt_context)
+        return child
+
+    def _start(self) -> None:
+        """The state of an episode before its first segment."""
+        self._registry = ToolRegistry(self.ctx)
         self._param_types = {
             item["function"]["name"]: {
                 key: spec.get("type") for key, spec in item["function"]["parameters"]["properties"].items()
@@ -138,12 +201,11 @@ class SolarEvoEnv:
         self._visible_exp_ids = {"exp_0"}
         self._restore_note: Optional[str] = None
         self._segments: List[FoldedSegment] = []
+        self._fork_segment_offset = 0
         self._steps = 0
         self._no_tool_turns = 0
         self._termination_reason: Optional[str] = None
         self._done = False
-        self._open_segment()
-        return self.messages
 
     def step(self, action: Any, *, response_token_ids: Optional[Sequence[int]] = None) -> StepResult:
         """Apply one assistant turn.
@@ -203,17 +265,29 @@ class SolarEvoEnv:
 
     @property
     def segments(self) -> Tuple[FoldedSegment, ...]:
-        """The segments folded so far, as the context provider sees them."""
+        """The segments folded so far, as the context provider sees them; in a fork also those of its ancestors."""
         return tuple(self._segments)
 
+    @property
+    def new_segments(self) -> Tuple[FoldedSegment, ...]:
+        """The segments folded by this environment itself, without those from before the fork."""
+        return tuple(self._segments[self._fork_segment_offset :])
+
+    @property
+    def current_prompt_context(self) -> PromptContext:
+        """What the context provider added to the prompt of the current segment."""
+        if self._ctx is None:
+            raise RuntimeError("Call reset() first.")
+        return self._current_prompt_context
+
     def episode_record(self) -> Dict[str, Any]:
-        """The model-agnostic trace.jsonl record of all segments folded so far."""
+        """The model-agnostic trace.jsonl record of the segments folded so far; a fork leaves out its ancestors'."""
         return drop_nulls(
             {
                 "trace_schema_version": TRACE_SCHEMA_VERSION,
                 **self.metadata,
                 "tools_schema_version": tools_schema_version(self.tools),
-                "segments": [{**segment.to_dict(), **self._labels(segment.exp_id)} for segment in self._segments],
+                "segments": [{**segment.to_dict(), **self._labels(segment.exp_id)} for segment in self.new_segments],
                 "best_exp_id": self._best_exp_id(),
                 **reward_telemetry(self.ctx),
                 "termination_reason": self._termination_reason,
@@ -363,7 +437,7 @@ class SolarEvoEnv:
 
     # ------------------------------------------------------------------ state folding
 
-    def _open_segment(self) -> None:
+    def _open_segment(self, prompt_context: Optional[PromptContext] = None) -> None:
         ctx = self.ctx
         self._base_exp_id = ctx.current_exp_id
         self._trial_exp_id: Optional[str] = None
@@ -371,7 +445,8 @@ class SolarEvoEnv:
         self._l1_failures = 0
         self._last_l1_error = ""
         self._token_ids: List[Optional[List[int]]] = []
-        context = self._prompt_context()
+        context = self._prompt_context() if prompt_context is None else prompt_context
+        self._current_prompt_context = context
         self._hints_meta = context.external_hints.meta if context.external_hints else None
         files = ctx.list_files(ctx.model_dir) if ctx.model_dir else []
         user_prompt = render_user_prompt(
@@ -389,7 +464,7 @@ class SolarEvoEnv:
             files=files,
             code_outline=build_code_outline(ctx.workspace_root, files) if self._include_code_outline else "",
         )
-        self._restore_note = None
+        self._current_restore_note, self._restore_note = self._restore_note, None
         self._messages: List[Dict[str, Any]] = [
             {"role": "system", "content": self.system_prompt, "loss_mask": 0},
             {"role": "user", "content": user_prompt, "loss_mask": 0},
@@ -399,7 +474,8 @@ class SolarEvoEnv:
         if self._context_provider is None:
             return PromptContext()
         try:
-            return self._context_provider(self.ctx, tuple(self._segments))
+            with self._provider_lock:
+                return self._context_provider(self.ctx, tuple(self._segments))
         except Exception:
             logger.exception("The context provider failed; this prompt has no notes")
             return PromptContext()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 import stat
@@ -74,6 +75,8 @@ class HpoTuner(Protocol):
 L1VerifierFn = Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]]
 L2VerifierFn = Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]]
 L3VerifierFn = Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]]
+
+_INHERIT: Any = object()  # default of fork_to, because None means "without this verifier"
 
 
 class ToolContext:
@@ -158,6 +161,76 @@ class ToolContext:
             )
         }
         self._snapshot_mutable_area("exp_0")
+
+    def fork_to(
+        self,
+        new_workspace: Path | str,
+        *,
+        target_exp_id: Optional[str] = None,
+        max_trials: Optional[int] = None,
+        l1_verifier: Optional[L1VerifierFn] = _INHERIT,
+        l2_verifier: Optional[L2VerifierFn] = _INHERIT,
+        hpo_tuner: Optional[HpoTuner] = _INHERIT,
+        snapshots_root: Optional[Path | str] = None,
+    ) -> "ToolContext":
+        """A context for a branch that starts at ``target_exp_id`` (default: the current version).
+
+        The child has its own copies of the lineage, the diagnoses and all snapshots, so it can roll back to any
+        ancestor even after this workspace is gone. The model code in ``new_workspace`` (see
+        ``WorkspaceManager.fork_workspace``) is set to the target. Counters start at 0; new experiments are
+        numbered on from this context.
+
+        Verifiers that are not given are shared with this context. One with an ``on_l2_complete`` callback must
+        be replaced by one bound to the child, or it stores the child's diagnoses here; as the callback needs
+        the child, it can also be assigned afterwards (``child.l2_verifier = ...``).
+
+        Raises:
+            ValueError: The target is unknown or its snapshot is lost, or the child would share a directory
+                with this context. Nothing is written then.
+        """
+        target = self.current_exp_id if target_exp_id is None else target_exp_id
+        if target not in self.lineage:
+            raise ValueError(f"Unknown target_exp_id '{target}'. Available: {list(self.lineage)}")
+        snapshots = {
+            exp_id: Path(node.snapshot_dir) for exp_id, node in self.lineage.items() if node.snapshot_dir and Path(node.snapshot_dir).is_dir()
+        }
+        if target not in snapshots:
+            raise ValueError(f"Snapshot missing for '{target}'.")
+        workspace = Path(new_workspace).resolve()
+        if not workspace.is_dir() or workspace == self.workspace_root:
+            raise ValueError(f"new_workspace must be another existing directory: {workspace}")
+        if snapshots_root is not None and Path(snapshots_root).resolve() == self.snapshots_root:
+            raise ValueError(f"The child needs a snapshots_root of its own: {snapshots_root}")
+
+        child = ToolContext(
+            workspace,
+            diagnoses=copy.deepcopy(self.diagnoses),
+            max_trials=self.max_trials if max_trials is None else max_trials,
+            max_l1_retries=self.max_l1_retries,
+            significance_delta=self.significance_delta,
+            read_allow_prefixes=self.read_allow_prefixes,
+            write_allow_prefixes=self.write_allow_prefixes,
+            model_dir=self._model_dir,
+            allow_l3=self.allow_l3,
+            l1_verifier=self.l1_verifier if l1_verifier is _INHERIT else l1_verifier,
+            l2_verifier=self.l2_verifier if l2_verifier is _INHERIT else l2_verifier,
+            l3_verifier=self.l3_verifier,
+            snapshots_root=snapshots_root,
+            allow_hpo=self.allow_hpo,
+            hpo_tuner=self.hpo_tuner if hpo_tuner is _INHERIT else hpo_tuner,
+            hpo_trial_cost=self.hpo_trial_cost,
+        )
+        child._exp_counter = self._exp_counter
+        child.lineage = copy.deepcopy(self.lineage)
+        shutil.rmtree(child.snapshots_root / "exp_0")  # the constructor took it from the code found in the workspace
+        for exp_id, node in child.lineage.items():
+            node.snapshot_dir = None
+            if exp_id in snapshots:
+                node.snapshot_dir = str(shutil.copytree(snapshots[exp_id], child.snapshots_root / exp_id, ignore=_links))
+        restored, message = child.restore_snapshot(target)
+        if not restored:
+            raise RuntimeError(message)
+        return child
 
     def budget(self) -> TrajectoryBudget:
         return TrajectoryBudget(
@@ -302,3 +375,8 @@ class ToolContext:
         self.current_exp_id = target_exp_id
         self.l1_retries_used = 0
         return True, f"Workspace rolled back to {target_exp_id}."
+
+
+def _links(directory: str, names: List[str]) -> List[str]:
+    """For ``copytree(ignore=...)``. Snapshots have none, unless model code put one there."""
+    return [name for name in names if os.path.islink(os.path.join(directory, name))]
