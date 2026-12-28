@@ -4,61 +4,59 @@
 
 ## Round
 
-Round 001（与 `.agent/spec.md` 一致）
+Round 002（与 `.agent/spec.md` 一致）
 
 ## Status
 
-DONE（执行机的系统 `python3` 缺 numpy，`Acceptance Cmd` 在该解释器下有 2 个与改动无关的导入错误，见 Acceptance Output）
+DONE
 
 ## Branch & Commit SHA
 
-- Branch: `agent/r001-context-compression`
-- Commit: `2462dc8516e0ff8c93f67c9b8c1141060d90c68d`
+- Branch: `agent/r002-env-fork`
+- Commit: `413295ffad930116d98f064671cd97a0810526c0`
 
 ## Changed Files
 
-- `solarevo/tools/code_outline.py`：新建 `build_code_outline`，输出顶层类（含方法）与函数的行号区间；最多 4 个 `.py`、900 字符；读取或语法错误的文件静默跳过。
-- `solarevo/tools/__init__.py`：导出 `build_code_outline`。
-- `solarevo/tools/atomic_tools.py`：`TARGET_NOT_FOUND` 附带 `total_lines`、`hint`，以及可解析 `.py` 文件的 `outline`。
-- `solarevo/tools/schemas.py`：只改 `description`，`json.dumps` 长度 5878 → 3786。
-- `solarevo/runtime/prompts.py`：`render_user_prompt` 新增 `code_outline` 参数，紧跟文件清单，经过 `neutralize_markers`。
-- `solarevo/runtime/env.py`：`SolarEvoEnv` 新增 `include_code_outline=True`；`_summarize_error` 改名为 `summarize_error` 供 runner 复用。
-- `solarevo/runtime/runner.py`：新增 `compact_messages_for_request`；`OpenAIRunner` 新增 `compact_tool_history=False`，开启时写入 `metadata`。
-- `solarevo/runtime/sft_export.py`：兼容哈希加入 `sha256:946425cbf4c20f30`；带 `compact_tool_history` 的 episode 导出时告警，并在样本 `metadata` 中保留标记。
-- `solarevo/episode.py`：`EpisodeConfig` 新增 `include_code_outline=True` 与 `compact_tool_history=False`。
-- `tests/test_code_outline.py`：新建 27 个离线测试。
+- `solarevo/verifiers/workspace.py`：新增 `fork_workspace`；分叉前执行 `verify_frozen`，复制后再与父清单比对一次，防止复制期间冻结区被改。含越界链接的快照直接拒绝。
+- `solarevo/tools/context.py`：新增 `ToolContext.fork_to`；用哨兵默认值区分“未传”与“传 `None`”。
+- `solarevo/runtime/env.py`：新增 `SolarEvoEnv.fork`、`new_segments`、`current_prompt_context`；`reset` 的状态初始化抽成 `_start`。
+- `solarevo/runtime/messages.py`、`solarevo/runtime/__init__.py`：新增并导出 `prompt_sha256`，格式锁定为 `sha256:` 加完整 64 位十六进制。
+- `tests/test_env_fork.py`：新建 38 个离线测试。
 
 ## Acceptance Output
 
-1. 原样执行，系统 `python3`（无 numpy）：
+1. 临时虚拟环境（numpy、pandas、pyarrow、optuna、torch CPU），完整 discover：
+
+```text
+$ python -m unittest discover -s tests -v
+Ran 578 tests in 132.254s
+OK (skipped=31)
+```
+
+2. 系统 `python3`（无 numpy），原样执行：
 
 ```text
 $ python3 -m unittest discover -s tests -v
 ERROR: test_paper_kb   (ModuleNotFoundError: No module named 'numpy')
 ERROR: test_pasa_hints (ModuleNotFoundError: No module named 'numpy')
-Ran 497 tests in 275.157s
+Ran 535 tests in 115.051s
 FAILED (errors=2, skipped=89)
 ```
 
-改动前的基线：`Ran 470 tests`，`errors=2, skipped=89`，是同样的 2 个错误。
-
-2. 临时虚拟环境（numpy、pandas、pyarrow、optuna、torch CPU），逐模块运行 `python -m unittest <module>`，3 个进程并行；没有在该环境里跑过单条 discover 命令：
-
-```text
-22 个测试模块，20 个 OK（含 test_paper_kb 32 个、test_pasa_hints 13 个、test_code_outline 27 个）
-test_sensitivity_probe: errors=1 (test_timeout_kills_the_whole_group)；单独重跑 OK
-test_verifiers_l2:      errors=1 (test_timeout_kills_grandchildren)；单独重跑 OK
-仍跳过 31 个，其中 test_verifiers_l1 26 个
-```
-
-这 2 个用例都是在超时前子进程没来得及写出 pid 文件。前者在改动前的并行基线中同样失败过；后者在当时（2 个进程并行）通过，本次与验收命令同时运行、负载更高。
+这 2 个错误与 Round 001 的基线相同，与本轮改动无关。另在临时副本中对关键不变量做了 10 个变异，新测试全部能发现。
 
 ## Risks / Blockers
 
-- 评审端重跑 `Acceptance Cmd` 前请先安装 `pyproject.toml` 的依赖，否则会看到上述 2 个导入错误。
-- 为压到 3800 字符以内，9 个含义较明显的参数（`exp_id`、`start_line`、`end_line`、各 `mode`、`target_exp_id`、`summary`）不再有 `description`；`hpo_space` 的范围写法只剩 schema 结构说明。对弱模型工具调用成功率的影响未用真实 LLM 验证。
-- 只统计和折叠成功的 `read_code`；被拒绝的读取保持原文，因为规范给出的替换文本是 `ok:true`，会掩盖错误。
-- L1 折叠只缩短 `error.message`，`error.details` 保持原样（规范只提到 `message`）。
-- 行号取 `def` / `class` 所在行，不含上方的装饰器。
-- `include_code_outline` 默认开启，新 trace 的用户提示与旧 trace 不同，而 `prompt_version` 只对 system prompt 取哈希，不会反映这一变化。是否需要记录，请 Gemini 决定。
-- 两个新配置项只能在 YAML/JSON 中设置：`cli.py` 在 Forbidden Paths 内，未加命令行参数。
+无阻塞。以下几点会影响 Round 003：
+
+- **`OpenAIRunner.run()` 不能直接驱动子环境**：它会先调 `env.reset()`，而 `fork` 返回的环境已开启首段，再 `reset` 会抛 `RuntimeError`。`runner.py` 本轮禁止修改，Round 003 需自行循环 `env.messages` / `step`，或放开 `runner.py`。
+- **首段之后仍会共享 provider 状态**：`l2_result` 折叠后会立即开启下一段并调用 `context_provider`，`max_trials=1` 时也一样。为避免竞态，继承同一 provider 的父子环境共用一把锁；但 `PaSaHints` 的已展示论文与次数仍会相互影响，且受执行顺序左右。分支要走多段时，应各自传入独立的 `context_provider`。
+- **从非当前版本分叉时**，默认复用的 `prompt_context` 描述的是父环境的当前版本，调用方应另传 `prompt_context`。
+- **继承的 `l2_verifier` / `hpo_tuner`** 若带 `on_l2_complete`，诊断会写回父上下文；须为子上下文重新绑定，可在 `fork_to` 之后赋值 `child.l2_verifier`。
+
+规范未写明、由我决定的行为：
+
+- 子环境的 `episode_record()` 只含 `new_segments`；根环境的输出不变。
+- `metadata` 与父环境合并，同名键以传入值为准。
+- 从父环境的当前版本分叉时，保留“工作区已恢复”的提示；从其他版本分叉时不保留。
+- 目标版本的快照丢失时 `fork_to` 抛 `ValueError`；其他版本的快照丢失只会使该版本无法回滚。
