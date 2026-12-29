@@ -4,67 +4,73 @@
 
 ## Round
 
-Round 004（与 `.agent/spec.md` 一致）
+Round 005（与 `.agent/spec.md` 一致）
 
 ## Status
 
-DONE
+NEEDS_DECISION
 
 ## Branch & Commit SHA
 
-- Branch: `agent/r004-tree-dpo-advantage`
-- Commit: `a650ba1fb12b1dca1bae35c78a279f6fcf4bcce4`
+- Branch: `agent/r005-tree-e2e-fixes`
+- Commit: 无代码提交。分支上最后一个非回执 commit 是 spec 的 `21b8da6`。
 
 ## Changed Files
 
-- `solarevo/tree/advantage.py`：新建 `compute_tree_advantages`、`default_leaf_reward`、`NodeAdvantage`、`AdvantageBatch`、`RewardWeights`。
-- `solarevo/tree/dpo_export.py`：新建 `pair_score`、`tree_to_dpo_pairs`、`convert_tree_file`。
-- `solarevo/tree/__init__.py`：导出上述接口。
-- `solarevo/tree/runner.py`：删除 `_with_own_state`，改用 `ResearchContext.clone()`。
-- `solarevo/autoresearch/research_context.py`：新增公开方法 `clone()`。
-- `solarevo/runtime/sft_export.py`：识别 `solarevo-tree/1`；新增 `--all-winning-branches`；schema 版本检查抽成 `current_tools` 供 DPO 复用。
-- `solarevo/cli.py`：新增 `export-dpo`；`export-sft` 与它共用路径检查。
-- `tests/test_tree_runner.py`：只改了 `kept.resolve()` 一处断言。
-- `tests/test_tree_advantage_and_dpo.py`：新建 35 个离线测试，含真实 `run_tree` 轨迹到三个导出端的贯通测试。
-- `doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md`：更新顶部状态，回填第 8 节。
+- `.agent/report.md`（仅本回执）。六项修复均未提交，源码、测试和文档均未改动。
+
+## 停手原因
+
+触发 Stop Condition 第 2 条（需要破坏 `Allowed Paths` 之外的既有测试）。
+
+Goal 第 2 项要求 `verify_and_run(mode='l2')` 对 `delta_gain is not None` 的版本一律返回 `ALREADY_SCORED`。既有测试中有 5 个依赖“已评分版本可以再跑 L2”，分布在 3 个本轮禁止修改的测试文件里。spec 的“重要兼容性红线”只考虑了 `exp_0`，没有覆盖这些用例。
+
+| 测试 | 冲突点 |
+|---|---|
+| `test_multi_seed_hpo.py::TestHpo::test_the_winner_becomes_a_confirmed_experiment`（257 行） | 断言 HPO 产生的已评分版本再跑一次 L2 会成功且分数相同 |
+| `test_multi_seed_hpo.py::TestHpo::test_refusals_cost_nothing`（305–306 行） | 靠对同一版本重复跑 L2 来耗尽预算，再断言 `TRIAL_BUDGET_EXHAUSTED` |
+| `test_env_fork.py::TestForkContext::test_verifiers_can_be_replaced_or_removed`（280 行） | 分叉后对继承来的已评分版本直接跑 L2，断言成功 |
+| `test_env_fork.py::TestForkContext::test_a_diagnosis_callback_of_the_child_fills_only_the_child`（291 行） | 同上 |
+| `test_verifiers_l2.py::TestToolIntegration::test_l1_then_l2_scores_the_patched_code`（498、502 行） | 先断言错误信息含 `rollback`；回滚到已评分的 `exp_1` 后再跑 L2，断言成功 |
+
+5 个用例断言的都是“重复 L2 会执行或扣预算”这一行为本身，与 spec 的无条件拒绝直接矛盾，调整实现细节或错误措辞都无法同时满足。
 
 ## Acceptance Output
 
-1. 临时虚拟环境（numpy、pandas、pyarrow、optuna、torch CPU），完整单进程 discover：
+测试均在仓库外的临时副本中运行，环境为已装依赖的虚拟环境（Python 3.12，torch CPU），完整单进程 discover（未加 `-v`）。
+
+1. 基线，未改动的 `21b8da6`：
 
 ```text
-$ python -m unittest discover -s tests -v
-Ran 650 tests in 135.406s
-OK (skipped=31)
+$ python -m unittest discover -s tests
+Ran 650 tests in 173.629s
+OK (skipped=7)
 ```
 
-2. 系统 `python3`（无 numpy），原样执行：
+2. 探测，只加第 2 项的拒绝分支，放在预算检查之后、扣费之前：
 
 ```text
-$ python3 -m unittest discover -s tests -v
-ERROR: test_paper_kb   (ModuleNotFoundError: No module named 'numpy')
-ERROR: test_pasa_hints (ModuleNotFoundError: No module named 'numpy')
-Ran 607 tests in 120.606s
-FAILED (errors=2, skipped=89)
+$ python -m unittest discover -s tests
+Ran 650 tests in 139.790s
+FAILED (failures=4, errors=1, skipped=7)
 ```
 
-这 2 个错误与前三轮的基线相同，与本轮改动无关。
+失败的正是上表 5 个。探测代码没有带入本分支。
 
-以上两次执行之后，只改过 `tests/test_tree_advantage_and_dpo.py` 中一处测试数据和一处换行；该文件已在两个环境中单独重跑，35 个测试均通过，没有再重跑完整 discover。
+## 需要决定的问题
 
-另在临时副本中做了 26 个变异，最终全部能被新测试发现。全部测试均为离线，**没有用真实模型产生的树轨迹验证过**。
+**第 2 项的拒绝应当全局生效，还是只在树搜索中生效？**
+
+- **方案 A（建议）：全局拒绝。** 把 `tests/test_multi_seed_hpo.py`、`tests/test_env_fork.py`、`tests/test_verifiers_l2.py` 加入 `Allowed Paths`，只允许改上表 5 个用例。
+  - 理由：同一版本以相同种子重跑没有新信息。真实 E2E 中两次重测的得分与父版本完全相同，单链同样会浪费预算。
+  - 代价：单链行为改变；HPO 版本不能再用普通 L2 复核。
+- **方案 B：只在树分支中拒绝。** 由 `solarevo/tree/runner.py` 给分支上下文打开一个开关，`verify_and_run` 只在开关打开时拒绝。
+  - 好处：预计不影响单链行为和这 5 个测试（未验证）。
+  - 代价：与 spec 的无条件写法不同。开关宜正式声明在 `solarevo/tools/context.py`，需要把该文件加入 `Allowed Paths`。
 
 ## Risks / Blockers
 
-无阻塞。请重点评审：
-
-- **奖励常数是我定的**：doc 02 只给出 γ 与 ρ 的参考值，其余（`gain_cap=5`、`hpo_cap=2`、`c_L2=0.05`、`c_hpo=0.1`、`λ_fail=2`）没有依据可循，未经训练验证。`λ_fail` 不取 1，否则崩溃会优于“跑通但跌分”。
-- **奖励缺两项**：`R_align` 与参数量成本不计，因为树轨迹没有相应字段。
-- **奖励函数签名**按 spec 为 `(node, path_nodes, tree)`，doc 4.3 写的是 `(node, tree)`；第 4.3 节不在允许修改范围内，未改。
-- **`local_signal="marginal_gain"`**：L1 失败等没有增益的节点不参与组内比较，局部优势为 0；它们仍受全局优势惩罚。
-- **DPO 样本没有 `loss_mask`**：`chosen` / `rejected` 含工具返回消息，以及被拒绝（`FORMAT_ERR`）的调用。训练端须屏蔽 `role == "tool"` 的 token；是否要在 JSONL 中附带 mask，请 Gemini 决定。
-- **`l1_passed == False` 的范围**：从未做过 L1 检查就回滚的补丁也是 `False`，按 doc 4.2 的定义计 -1.0，会成为负例。
-- **提示不一致的兄弟组**：优势计算按 spec 抛 `ValueError`；DPO 导出则跳过该组并告警，以免一棵坏树中断整个文件。除哈希外还比对提示原文。
-- **引用论文提示的节点**在配对前剔除，由次优节点顶替，而不是丢弃整对；祖先节点的提示也会检查。
-- **`--l3-verdicts` 与树轨迹**：`verify-l3` 不处理树轨迹，因此同时使用时树会因没有裁决而全部被排除。
-- 文档第 8 节中，Round 004 的 `[偏离]` 条目注明为“随本轮提交评审”，尚未视为已批准。
+- 除第 2 项外，其余各项在阅读代码时没有发现类似冲突，但都未实现，也未验证。按“立即停手”的规定，没有先提交其余部分。
+- **下一轮 spec 建议一并写明的两点**：
+  - `inference_funnel` 的 `_would_train()` 目前把对已评分版本的 L2 调用视为“会训练”，候选会因此挂起，随后以 `not_selected` 淘汰，模型看不到 `ALREADY_SCORED`。建议同步改为返回 `False`；该函数在 `solarevo/tree/runner.py`，已在允许范围内。
+  - `ALREADY_SCORED` 建议只在 `l2_hpo` 确实可用（`allow_hpo` 开启、该版本未调过参）时才推荐它，否则会把模型引向另一次拒绝。
