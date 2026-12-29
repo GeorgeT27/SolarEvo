@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
@@ -64,6 +65,18 @@ class ResearchContext:
         self._hints: Optional[ExternalHints] = None
         if self._source is not None:
             self._source.reset()
+
+    def clone(self) -> "ResearchContext":
+        """A copy that goes its own way: which hints one path of a tree was shown must not depend on the others.
+
+        Lists, sets and dicts of the hint source are copied; what else it holds, like its knowledge base, is shared.
+        """
+        clone, source = copy.copy(self), copy.copy(self._source)
+        for name, value in list(getattr(source, "__dict__", {}).items()):
+            if isinstance(value, (list, set, dict)):
+                setattr(source, name, copy.copy(value))
+        clone._source = source
+        return clone
 
     def __call__(self, ctx: ToolContext, segments: Sequence[Segment]) -> PromptContext:
         if not segments:

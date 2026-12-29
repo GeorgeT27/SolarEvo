@@ -7,7 +7,6 @@ reached through ``episode.Components``, as in ``run_episode``.
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import hashlib
 import json
@@ -321,7 +320,7 @@ class _Tree:
             if not restored:
                 raise RuntimeError(message)
         assert parent.parent is not None and parent.parent.provider is not None
-        parent.provider = _with_own_state(parent.parent.provider)
+        parent.provider = parent.parent.provider.clone()
 
     def _frozen_context(self, parent: _Branch) -> PromptContext:
         if parent is self.root:
@@ -609,16 +608,3 @@ def _diverse(ranked: List[_Branch], count: int, traits: Callable[[_Branch], Tupl
         chosen.append(branch)
         seen.update(enumerate(traits(branch)))
     return chosen
-
-
-def _with_own_state(provider: ResearchContext) -> ResearchContext:
-    """A copy that goes its own way: what hints were shown on one path must not depend on the other paths.
-
-    The knowledge base behind the hints is only read and stays shared.
-    """
-    clone, source = copy.copy(provider), copy.copy(provider._source)
-    for name, value in list(vars(source).items()) if source is not None else ():
-        if isinstance(value, (list, set, dict)):
-            setattr(source, name, copy.copy(value))
-    clone._source = source
-    return clone

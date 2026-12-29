@@ -1,5 +1,5 @@
 """Command line of SolarEvo: ``solarevo run | batch | check-env | build-paper-kb | check-paper-kb | export-sft |
-calibrate-l2 | verify-l3 | run-tree``.
+calibrate-l2 | verify-l3 | run-tree | export-dpo``.
 
 Only parses arguments and prints; the work is in ``solarevo.episode``, ``solarevo.tree`` and ``solarevo.check_env``.
 Results go to stdout as one JSON object per line, progress and errors to stderr.
@@ -18,7 +18,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from solarevo.autoresearch.regions import Symptom
 from solarevo.check_env import check_environment
@@ -28,9 +28,10 @@ from solarevo.paper_rag.hints import estimate_tokens
 from solarevo.paper_rag.outcomes import OUTCOME_MODES, OUTCOMES_FILE, OutcomeLedger
 from solarevo.paper_rag.queries import rule_queries
 from solarevo.paper_rag.store import PaperKB, build_kb, is_paper_kb
-from solarevo.runtime.sft_export import add_export_arguments, convert_trace_file, export_options
+from solarevo.runtime.sft_export import HINT_LEAK_MODES, REASONING_MODES, add_export_arguments, convert_trace_file, export_options
 from solarevo.runtime.trace_logger import mask_secrets
 from solarevo.tree import TreeSearchConfig, run_tree
+from solarevo.tree.dpo_export import check_options, convert_tree_file
 from solarevo.verifiers.l2_calibration import CalibrationConfig, CalibrationError, calibrate, summary, with_overrides
 from solarevo.verifiers.l3_filter import DataSource, L3FilterConfig, verify_l3
 from solarevo.verifiers.offline_runs import Budget
@@ -71,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     papers = commands.add_parser("check-paper-kb", help="check a directory of paper cards or a PaSa knowledge base and show what it covers")
     papers.add_argument("directory")
 
-    export = commands.add_parser("export-sft", help="convert trace.jsonl to SFT samples")
+    export = commands.add_parser("export-sft", help="convert trace.jsonl or tree_trace.jsonl to SFT samples")
     export.add_argument("trace")
     export.add_argument("output")
     add_export_arguments(export)
@@ -125,6 +126,16 @@ def build_parser() -> argparse.ArgumentParser:
     shape.add_argument("--gpus", help="devices for the L2 runs, e.g. 0,1")
     shape.add_argument("--tree-out", help="default: <runs-root>/tree_trace.jsonl")
     _add_episode_options(tree)
+
+    pairs = commands.add_parser("export-dpo", help="convert tree_trace.jsonl to preference pairs of siblings")
+    pairs.add_argument("trace")
+    pairs.add_argument("output")
+    pairs.add_argument("--min-margin", type=float, help="least difference in score (default: significance_delta, at least 0.002)")
+    pairs.add_argument("--max-pairs-per-group", type=int, default=2, help="pairs of one group of siblings (default: 2)")
+    pairs.add_argument("--reasoning-mode", choices=REASONING_MODES, default="think")
+    pairs.add_argument("--strip-external-hints", action=argparse.BooleanOptionalAction, default=True, help="remove the hints from the prompts")
+    pairs.add_argument("--hint-leaks", choices=HINT_LEAK_MODES, default="drop", help="branches that still refer to them (default: leave out)")
+    pairs.add_argument("--allow-compacted", action="store_true", help="also use trees collected with compact_tool_history")
     return parser
 
 
@@ -171,7 +182,8 @@ def main(argv: Optional[Sequence[str]] = None, *, components: Components = Compo
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stderr)
     logging.getLogger("solarevo").setLevel(logging.INFO)
     command = {"run": _run, "batch": _batch, "check-env": _check_env, "build-paper-kb": _build_paper_kb, "check-paper-kb": _check_paper_kb,
-               "export-sft": _export_sft, "calibrate-l2": _calibrate_l2, "verify-l3": _verify_l3, "run-tree": _run_tree}[args.command]
+               "export-sft": _export_sft, "calibrate-l2": _calibrate_l2, "verify-l3": _verify_l3, "run-tree": _run_tree,
+               "export-dpo": _export_dpo}[args.command]
     try:
         with _sigterm_as_exception():
             return command(args, components)
@@ -300,12 +312,33 @@ def _check_pasa_kb(directory: str) -> int:
     return 0
 
 
-def _export_sft(args: argparse.Namespace, components: Components) -> int:
+def _export_paths(args: argparse.Namespace) -> Tuple[Path, Path]:
     trace, output = Path(args.trace), Path(args.output)
     if not trace.is_file():
         raise ConfigError(f"No such trace file: {trace}")
     if output.exists() and output.samefile(trace):
         raise ConfigError("The output would overwrite the trace")
+    return trace, output
+
+
+def _export_dpo(args: argparse.Namespace, components: Components) -> int:
+    trace, output = _export_paths(args)
+    options = {name: getattr(args, name) for name in ("min_margin", "max_pairs_per_group", "reasoning_mode", "hint_leaks")}
+    try:
+        check_options(**options)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    try:
+        count = convert_tree_file(trace, output, allow_compacted=args.allow_compacted, strip_external_hints=args.strip_external_hints, **options)
+    except (OSError, ValueError, KeyError) as exc:
+        _error(f"{type(exc).__name__}: {exc}")
+        return 1
+    print(f"Wrote {count} pairs to {output}")
+    return 0
+
+
+def _export_sft(args: argparse.Namespace, components: Components) -> int:
+    trace, output = _export_paths(args)
     try:
         options = export_options(args)
     except ValueError as exc:

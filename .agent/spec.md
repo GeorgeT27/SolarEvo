@@ -4,80 +4,86 @@
 
 ## Round
 
-Round 003
+Round 004
 
 ## Base Branch / SHA
 
 - Branch: `dev`
-- SHA: `4ccae35aacab9e044aaf3b0273705d01d653e46c`
+- SHA: `e29408060b910ef39ba1b6f5e1f267c5e87ea9b5`
 
 ## Target Branch
 
-`agent/r003-tree-runner`
+`agent/r004-tree-dpo-advantage`
 
 ## Goal
 
-实现 `doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md` 第 3.2–3.4 节、第 4.1 节与第 5 节的 `run-tree` 部分（模块 B.2：纯 Python 并发树搜索引擎与 CLI 入口），并顺手把 Round 001 的两个可选开关暴露到 CLI：
+实现 `doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md` 第 4.2–4.3 节与第 5 节的 `export-dpo` 部分（模块 C：Tree-GRPO/GiGPO 双层优势计算核、同父偏好对导出、`export-sft` 树轨迹兼容），并完成 Round 003 遗留的 3 项轻量收尾：
 
-1. **配置与校验（`solarevo/tree/config.py`）**：
-   - 定义 `TreeSearchConfig`（组合 `episode: EpisodeConfig`，不污染单链配置类），包含字段：`mode: Literal["rollout_tree", "inference_funnel"] = "rollout_tree"`、`max_depth: int = 2`、`branch_factor: int = 4`、`beam_width: int = 1`、`max_total_l2_runs: int = 10`、`branch_workers: int = 4`、`gpus: Tuple[str, ...] = ()`、`candidate_patches: int = 3`、`eval_top_k: int = 1`、`branch_temperature: Optional[float] = None`、`expand_on_no_gain: bool = False`、`tree_id: Optional[str] = None`、`tree_out: Optional[str] = None`（默认 `<episode.runs_root>/tree_trace.jsonl`）。
-   - `TreeSearchConfig.from_mapping(values)` 支持两种 YAML/JSON 写法：① 顶层扁平混写（拆出树字段，其余交给 `EpisodeConfig.from_mapping`）；② 含 `episode: {...}` 嵌套字典 + 顶层树字段。未知键或明文 `api_key` 必须抛 `ConfigError`。
-   - `validate()` 校验全部下界与关系约束：`mode` 合法、`max_depth >= 1`、`max_total_l2_runs >= 1`、`branch_workers >= 1`、`candidate_patches >= 1`、`1 <= eval_top_k <= candidate_patches`、`beam_width >= 1`；在 `rollout_tree` 模式下强制 `branch_factor >= 2` 且 `beam_width <= branch_factor`；调用 `episode.validate()`。
+1. **Tree-GRPO / GiGPO 双层分组优势核（`solarevo/tree/advantage.py`）**：
+   - 纯 Python + 标准库 `math` 实现，**零 PyTorch / veRL 依赖**；导出核心函数与数据类至 `solarevo/tree/__init__.py`；
+   - **严格门控与唯一键**：
+     - 拒绝任何 `trace_schema_version != "solarevo-tree/1"` 或 `mode != "rollout_tree"`（含 `inference_funnel`）的树（抛 `ValueError`）；对 `compact_tool_history: true` 默认拒绝（提供 `allow_compacted: bool = False` 可选放开）；
+     - 全链路以 `(tree_id, node_id)` 为唯一标识，**绝不以 `exp_id` 做键**（兄弟节点 `exp_id` 会重复）；
+     - **排除截断/异常节点**：无 `segment`、带 `error`、`segment.failure_tag == "BUDGET_EXHAUSTED"` 或 `segment.fold_reason == "not_selected"` 的节点绝不当作负样本，排除出优势计算并计入 `excluded_nodes`；若父节点全部子节点均被排除且父节点自身有效，则父节点按叶节点结算；
+   - **默认叶节点复合奖励 `default_leaf_reward(node, path_nodes, tree) -> float`**（支持外部 `leaf_reward_fn` 覆盖）：
+     - 沿 `root -> ... -> node`（按 `parent_node_id` 回溯）累加各节点 `marginal_gain`，按 `segment.get("trial_kind", "arch")` 拆分为 `delta_arch` 与 `delta_hpo`，落实 `doc/02_PHASE2_TO_4_ROADMAP.md` 第 3.2 节的机理-调参解耦与凸 HPO 成本项（触发 `regression_guard_triggered` 或 `UNCONFIRMED_NOISE` 的节点净增益计 0；L1 未通过或未成功执行的叶节点给执行失败惩罚 `-\lambda_fail`）；
+   - **底向上子树价值回传 + 双层优势 + 去重**：
+     - 有效叶节点 $V(u) = R_{\text{leaf}}(u)$；有有效子节点集合 $C(u)$ 的非叶节点 $V(u) = \frac{1}{|C(u)|} \sum_{v \in C(u)} V(v)$；
+     - 每个有效节点仅输出 **1 条** `NodeAdvantage`（`weight = 1.0`，禁止按叶子数重复加权共享前缀）；
+     - 全局优势 $\hat{A}_{\text{global}}(u)$：支持 `global_scope: Literal["all", "depth"] = "all"` 与 Dr. GRPO 开关 `normalize_std: bool = False`（默认仅减均值，不除标准差；设为 `True` 时除 `std + eps`，方差 $\le \epsilon$ 时为 0）；
+     - 局部优势 $\hat{A}_{\text{local}}(u)$：按 `(tree_id, sibling_group_id)` 分组，强制校验同组有效兄弟 `prompt_sha256` 一致（不一致抛 `ValueError`）；对 `local_signal: Literal["value", "marginal_gain"] = "value"` 做组内归一化（遵守 `normalize_std`；兄弟数 `< 2` 或方差 $\le \epsilon$ 时为 0）；
+     - 融合输出 `advantage = global_advantage + local_weight * local_advantage`（默认 `local_weight = 0.5`）；
+     - 返回 `AdvantageBatch` 包含 `items`、`is_zero_variance_group`（整组所有有效节点 $V(u)$ 方差 $\le \epsilon$ 时为 `True`，供 DAPO Dynamic Sampling 跳过）、`excluded_nodes`。
 
-2. **树状轨迹数据结构（`solarevo/tree/schema.py`）**：
-   - `TREE_SCHEMA_VERSION = "solarevo-tree/1"`；
-   - 定义 `TreeNode` 与 `TreeRecord`，全部经 `drop_nulls` 序列化，**严禁输出任何 `null` 键**；
-   - `TreeNode` 包含：`node_id`（如 `n_1_0`）、`parent_node_id`（`root` 或父 `node_id`）、`depth`（1-based）、`sibling_group_id`（如 `f"{parent_node_id}:d{depth}"`）、`prompt_sha256`、`parent_exp_id`、`exp_id`、`l1_passed`、`delta_gain`、`marginal_gain`（相对 `parent_exp_id` 边际增益，未跑 L2 省略）、`target_region`、`slice_effect`、`regression_guard_triggered`（仅 True 时输出）、`selected_for_expand`（可选）、`error`（异常时输出）、`segment`（`FoldedSegment.to_dict()` + 区域/切片标签）；
-   - `TreeRecord` 顶层包含：`trace_schema_version`、`tools_schema_version`、`tree_id`、`mode`、`base_model`、`station_id`、`split_group`、`model`、`policy`、`prompt_version`、`significance_delta`、`max_depth`、`branch_factor`（或 funnel 参数）、`beam_width`、`root_node_id`（`"root"`）、`best_node_id`、`best_exp_id`、`best_delta_gain`、`total_l2_runs`、`total_hpo_runs`、`nodes`。
+2. **同父兄弟偏好对导出（`solarevo/tree/dpo_export.py`）与 CLI `solarevo export-dpo`（`solarevo/cli.py`）**：
+   - 消费 `tree_trace.jsonl`（`solarevo-tree/1`）：跳过 `mode != "rollout_tree"` 并告警计数；默认跳过 `compact_tool_history: true`（`allow_compacted=True` 可放开）；
+   - 仅在同 `sibling_group_id` 内配对，强制校验 `prompt_sha256` 严格一致；排除无 `segment`、带 `error`、`failure_tag == "BUDGET_EXHAUSTED"` 或 `fold_reason == "not_selected"` 的截断节点；
+   - `pair_score(node)`：有效 L2 节点取 `marginal_gain`（触发 `regression_guard_triggered` 或 `failure_tag in {"UNCONFIRMED_NOISE", "BOARD_REGRESSION"}` 降权为 `min(marginal_gain, 0.0) - 0.01`）；L1 失败节点取 `-1.0`；L2 崩溃/超时节点取 `-0.5`；
+   - 配对规则：`chosen` 须 `l1_passed is True`、未触发护栏且非 `UNCONFIRMED_NOISE`/`BOARD_REGRESSION`，且 `pair_score(chosen) - pair_score(rejected) >= min_margin`（默认 `max(significance_delta, 0.002)`，可覆盖）；每组最多 `max_pairs_per_group`（默认 2，优先 1 对“最优有效 vs 最差已跑 L2”+ 1 对“最优有效 vs L1 失败”）；
+   - 复用 `sft_export` 的 Experience Stripping（共享 `prompt = messages[:2]` 剥离 `<external_hints>`，`chosen` / `rejected` 任一侧触发 `hint_leaks` 时按 `hint_leaks=drop|keep` 处理）、`_drop_format_error_turns`、`reasoning_mode`（`think|field|drop`）与 `tool_calls[].function.arguments` 转对象渲染；输出零 `null` 键 JSONL：`{"prompt": [...], "chosen": [...], "rejected": [...], "tools": [...], "metadata": {...}}`；
+   - 在 `solarevo/cli.py` 新增 `solarevo export-dpo <tree_trace.jsonl> <dpo.jsonl>`（支持 `--min-margin`、`--max-pairs-per-group`、`--reasoning-mode`、`--strip-external-hints / --no-strip-external-hints`、`--hint-leaks`、`--allow-compacted`），校验输入输出不能为同一文件。
 
-3. **并发树搜索调度器（`solarevo/tree/runner.py`）**：
-   - 提供 `run_tree(config: TreeSearchConfig, components: Components = Components(), *, api_key=None, stop=None) -> Dict[str, Any]`（与 `run_episode` 同构，可完整通过 `Components` 注入 fake LLM / fake L1 / fake L2 离线测试）；
-   - **充分利用 Round 002 结论与分叉原语**：
-     - **直接驱动单分段循环**（不调 `OpenAIRunner.run()`）：在子环境上循环 `child_env.messages` →（若 `compact_tool_history=True` 则经 `compact_messages_for_request`）→ `client.complete` → `child_env.step`，直到 `folded is not None or done`；当 `branch_temperature` 非空时覆盖子分支客户端的 `temperature`；
-     - **同父 `PromptContext` 冻结与 `PaSaHints` 隔离**：展开每个父节点前，仅在主调度线程为该父节点生成一次冻结的 `PromptContext`，`parent_env.fork(child_ctx, prompt_context=frozen, context_provider=lambda _c, _s: PromptContext())` 时给子分支传只读无状态 provider，确保同组兄弟 `prompt_sha256` 逐字节一致、且兄弟折叠后绝不竞态污染共享 `PaSaHints`；
-     - **子分支回调重绑定 + L2 预算/GPU 门控**：每个 `child_ctx` 经 `fork_to(..., max_trials=1, l1_verifier=l1_verifier, l2_verifier=None, hpo_tuner=None)` 创建后，立即绑定专属的 `make_l2_diagnosis_callback(child_ctx, ...)`，并用**线程安全树级 `max_total_l2_runs` 原子配额 + 共享 `GpuPool.lease()`** 包装 `l2_verifier` 与 `hpo_tuner`（配额耗尽时直接返回失败 `failure_tag=BUDGET_EXHAUSTED` 且不占 GPU，保证实际 L2 执行次数严格 `<= max_total_l2_runs`；`hpo` 同样受此预算约束）；
-   - **两种隔离模式**：
-     - **`mode="rollout_tree"`**：逐层在 `frontier` 上并发分叉 `branch_factor` 个子分支；L1 失败分支以 `fold_reason="l1_exhausted"` 0 GPU 开销结束并保留在 `nodes` 中作为负样本；本层结束后按有效增益挑选 Top-`beam_width` 节点（优先不同 `target_region`，且未触发单榜退化护栏 / 非 `UNCONFIRMED_NOISE`；若全无显著正增益且 `expand_on_no_gain=False` 则提前结束），立即清理落选子工作区；结束后若 `paper_outcomes == "write"` 且 `split_group` 合法，按根→最优路径安全结算 `PaSaHints` 战绩；
-     - **`mode="inference_funnel"`**：每层先在 CPU 并发跑 `candidate_patches` 个子分支，在主循环中拦截即将发往 `child_env.step` 的 `verify_and_run(mode='l2' | 'l2_hpo')` 调用并暂停（保留该 `pending_action`）；淘汰 L1 未通过或提前结束的候选，按补丁去重 + `target_region`/`action_type` 多样性选出最多 `eval_top_k` 个候选，立即清理未选中候选的工作区，再仅对选中 Top-`eval_top_k` 恢复执行 `child_env.step(pending_action)`（走 `GpuPool` + `max_total_l2_runs`）；取胜出者推进至下一层；落盘显式标记 `"mode": "inference_funnel"`；
-   - **异常隔离与清理**：单分支抛出异常仅记入该节点 `error`，不拖垮兄弟分支；`finally` 中必清全部临时工作区，若 `episode.keep_mutable=True`，将全局最优有效节点（`best_node_id`，若无有效节点则为 `root`/`exp_0`）的模型代码保留到 `<runs_root>/<tree_id>/artifacts/exp_<base_model>`；通过 `TraceLogger(tree_out, secrets=...)` 原子落盘并脱敏 API Key。
+3. **`solarevo/runtime/sft_export.py` 兼容 `solarevo-tree/1` 树轨迹**：
+   - `convert_trace_file` 自动识别 `trace_schema_version == "solarevo-tree/1"`：默认提取 `root -> best_node_id` 路径上各节点的 `segment`（按 `depth` 升序）走既有 `episode_to_sft_samples`（含 Experience Stripping、`_mask_refused_calls`、`compact_tool_history` 告警与 `drop_idle` 门控）；
+   - 新增可选 CLI/函数开关 `--all-winning-branches`（默认 `False`）：开启时导出树中所有有效正增益节点（`l1_passed`、`delta_gain > significance_delta`、未触发护栏且非 `UNCONFIRMED_NOISE`）的 segment；
+   - 原有 `solarevo-trace/1` 行为 100% 不变。
 
-4. **CLI 扩展（`solarevo/cli.py`）**：
-   - 在 `_add_episode_options` 补充 Round 001 的 `--include-code-outline / --no-include-code-outline` 与 `--compact-tool-history / --no-compact-tool-history`；
-   - 新增 `solarevo run-tree` 子命令（`--config`、复用 `_add_episode_options`、以及 `--tree-mode`、`--max-depth`、`--branch-factor`、`--beam-width`、`--max-total-l2`、`--candidate-patches`、`--eval-top-k`、`--branch-temperature`、`--workers`、`--gpus`、`--tree-out`），沿用既有 API Key 脱敏、环境变量移除与退出码规范。
+4. **三项轻量收尾**：
+   - `solarevo/autoresearch/research_context.py` 新增公开 `ResearchContext.clone()` 方法，并在 `solarevo/tree/runner.py` 改用 `provider.clone()` 替代读取私有属性 `_source`；
+   - 修复 `tests/test_tree_runner.py` 中 `test_only_the_best_code_is_kept` 的 macOS 软链路径断言（用 `kept.resolve()`）；
+   - 回填 `doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md` 第 8 节“实现约定”，简明总结 Round 001–004 最终实现口径与已批准的 `[偏离]` 项，并将文档顶部状态更新为 `已实现`。
 
-5. **新增离线单元测试（`tests/test_tree_runner.py`）**：
-   - 配置校验（扁平/嵌套加载、非法参数与 `api_key` 拒绝）；
-   - `rollout_tree` 模式：2 层 × 4 路并发分叉、同父兄弟 `prompt_sha256` 逐字节一致（含挂载 `PaSaHints` 场景）、L1 失败分支 0 GPU 消耗且保留为节点、`max_total_l2_runs` 硬上限拦截、`beam_width` 展开与落选工作区即时回收、单分支异常不拖垮兄弟、`keep_mutable=True` 仅保留全局最优代码、多卡/单卡 `GpuPool` 租借；
-   - `inference_funnel` 模式：CPU L1 过滤掉坏补丁 + 补丁去重多样性筛选后只对 Top-K 调 GPU L2；
-   - `tree_trace.jsonl` 零 `null` 键、API Key 零明文泄漏、`solarevo run-tree` CLI 端到端离线测试。
+5. **新增离线单元测试 `tests/test_tree_advantage_and_dpo.py`**：
+   - 覆盖上述 `advantage.py`、`dpo_export.py`、`cli.py::export-dpo`、`sft_export.py` 树轨迹兼容与 `ResearchContext.clone()` 全部关键路径与边界条件（纯离线、零 GPU 依赖）。
 
 ## Allowed Paths
 
-- `solarevo/tree/__init__.py`（新建）
-- `solarevo/tree/config.py`（新建）
-- `solarevo/tree/schema.py`（新建）
-- `solarevo/tree/runner.py`（新建）
-- `solarevo/episode.py`（仅允许导出/复用 `_GpuPool` / `_baseline` / `_diagnosis_module` / `_CancellableClient` 等既有内部辅助，严禁破坏现有 `EpisodeConfig` / `run_episode` / `run_batch` 签名与行为）
+- `solarevo/tree/__init__.py`
+- `solarevo/tree/advantage.py`（新建）
+- `solarevo/tree/dpo_export.py`（新建）
+- `solarevo/tree/runner.py`（仅允许将 `_with_own_state` 改为调用 `ResearchContext.clone()`）
+- `solarevo/autoresearch/research_context.py`（仅允许新增公开 `clone()` 方法，严禁破坏现有行为）
+- `solarevo/runtime/sft_export.py`
 - `solarevo/cli.py`
-- `tests/test_tree_runner.py`（新建）
+- `tests/test_tree_runner.py`（仅允许修复 `test_only_the_best_code_is_kept` 的 `resolve()` 路径断言）
+- `tests/test_tree_advantage_and_dpo.py`（新建）
+- `doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md`（仅允许更新顶部状态与回填第 8 节“实现约定”）
 - `.agent/report.md`
 
 ## Forbidden Paths
 
-- `solarevo/tree/advantage.py`（留待 Round 004）
-- `solarevo/tree/dpo_export.py`（留待 Round 004）
-- `solarevo/runtime/sft_export.py`（留待 Round 004）
+- `solarevo/tree/config.py`
+- `solarevo/tree/schema.py`
 - `solarevo/runtime/env.py`
 - `solarevo/runtime/runner.py`
 - `solarevo/runtime/prompts.py`
+- `solarevo/episode.py`
 - `solarevo/tools/`
 - `solarevo/verifiers/`
 - `solarevo/diagnose/`
-- `solarevo/autoresearch/`
 - `solarevo/paper_rag/`
-- `doc/`
 - `.agent/spec.md`
-- 既有 `tests/` 下全部测试文件（原有测试必须原封不动全部通过）
+- 除 `tests/test_tree_runner.py` 上述 1 处断言外，既有 `tests/` 下全部测试文件
 
 ## Acceptance Cmd
 
@@ -85,12 +91,12 @@ Round 003
 python3 -m unittest discover -s tests -v
 ```
 
-*(注：若系统 `python3` 未装 `pyproject.toml` 依赖，请在已装依赖的虚拟环境中同样运行完整 `python -m unittest discover -s tests -v` 并在 `.agent/report.md` 如实汇报。)*
+*(注：若系统 `python3` 未装 `pyproject.toml` 依赖，请在已装依赖的虚拟环境中同样运行完整单进程 `python -m unittest discover -s tests -v` 并在 `.agent/report.md` 如实汇报。)*
 
 ## Stop Condition
 
 出现以下任一情况立即停手，写入 `.agent/report.md`（标记 `BLOCKED` 或 `NEEDS_DECISION`）并推送：
 
 - 遇到阻塞（缺依赖、缺权限，或本 spec 与现有代码存在歧义/冲突）
-- 需要破坏既有 8 个 CLI 子命令或 `run_episode` / `run_batch` 公共接口，或需要修改 `Allowed Paths` 之外的文件（包括既有单测）
+- 需要破坏既有 CLI 子命令、既有 `export-sft` 行为，或需要修改 `Allowed Paths` 之外的文件
 - 同一验收测试连续 3 次修复后仍失败
