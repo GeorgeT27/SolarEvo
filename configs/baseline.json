@@ -1,0 +1,22 @@
+{
+  "data/metadata/reviews.jsonl": "59e14ebfd1bfae69ba7a3495b74e09c20d25a38e579ac84e014270fa2fabd3c6",
+  "data/metadata/sources.jsonl": "8c30f61912f4899538582321e0d4d96180df288eaabc20edbf8ff4b686c7564d",
+  "data/papers/forecasting.jsonl": "b3f148e5a92ff42fbc303d8eb97092f2b325f93e83730e50b358d19a842e7ecd",
+  "data/papers/methods.jsonl": "17d1df5a4b0e4adf43fe63bf6d4e997ec9b16737a3802e60a576ff2debbd538e",
+  "data/papers/solar.jsonl": "f48a32c92653a9af96eee21c19e8ec19924dcefc8c4d548a966b958ea2a8a276",
+  "data/references/forecasting.md": "a144eecf92d1a45214253e5c0c5d71caf6c59190a9c82bc35431d8a0b297083b",
+  "data/references/methods.md": "b6dc8a5d01b42e491b4c4507e299240545b7b952eb44083bddbccd51c2fa93e0",
+  "data/references/solar.md": "fd2dab6ea59b72b2cb8f457097fab0830b6f7822d1c2ac48cb4cf72c5e6a4ec9",
+  "data/seed10/seed10.jsonl": "44f78ed4c335560ec7ad5798ca075e596606d252e3d3e26b28a47ceb8e69cb33",
+  "evaluation/catalog30.json": "268df24538947b3b98844ff1584f5cb38953336f6d06d3145aab4506ea038c21",
+  "evaluation/seed10.json": "acb839dcc1192cb345497136e8ad6e1fbd69195fc0c120968d5fe44281cf5e00",
+  "releases/SolarEvo-KB-v0.1.0.zip": "c053ab07fc446a27adb0874a9154890893857e05a322cc966dc17b25c72e2af9",
+  "releases/SolarEvo-KB-v0.1.0/kb/papers.sqlite": "0ce9470eca818b1a6bd584daa86ebe06afd213a8dad3b9335e92c78d69742c65",
+  "releases/SolarEvo-offline-rag.zip": "ebb75853ecd0d79196e0142e737640b7e4c5f5d4f137839db03a4d4ddd21e774",
+  "releases/SolarEvo-offline-rag/kb/papers.sqlite": "1b4c5c1acd10287dfbf2c69cd852d80cbd51f6dc6d1ec4931260ff784943c1ff",
+  "releases/SolarEvo-offline-rag/preview.html": "f62ba143ffffadd0a354c66e743d822483d22f996924f8c71f1384618ba4eb0b",
+  "reports/catalog30.json": "00132eee11388c252d5e63f7d51c84f6597f7360dfaa3c0b19180d68b72f90d9",
+  "reports/v0.1.0/build.json": "8088fb663180534954b389f553ff888a8229c2db790d70c455cc76cbf1036624",
+  "reports/v0.1.0/integration.json": "e023ea378411bff9c554a52bd132dce9587f04e75a82c90bc7b152d31456d703",
+  "reports/v0.1.0/verification.json": "23b93da16825ef385b1f8f467b08bf857990b34cbcbc149b4a0f830d91398034"
+}

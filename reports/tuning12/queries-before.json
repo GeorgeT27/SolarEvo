@@ -1,0 +1,115 @@
+{
+  "unjudged": {
+    "mean_bias": [
+      "arxiv_1807.06906",
+      "arxiv_2105.01015"
+    ],
+    "steady_sky_level": [
+      "arxiv_2107.13875",
+      "arxiv_2111.08809"
+    ],
+    "peak_bias": [
+      "arxiv_2207.00913"
+    ],
+    "daily_residual": [
+      "arxiv_2310.20218"
+    ]
+  },
+  "fts_topics": [
+    {
+      "name": "alpha",
+      "goal": "正交设计与极差分析",
+      "terms": [
+        "正交试验",
+        "极差分析",
+        "orthogonal array"
+      ],
+      "accept": [
+        "arxiv_1907.13359"
+      ],
+      "top2": [
+        "arxiv_1907.13359"
+      ],
+      "hit": true
+    },
+    {
+      "name": "promotion",
+      "goal": "短长预算排序与晋级",
+      "terms": [
+        "秩相关",
+        "successive halving"
+      ],
+      "accept": [
+        "arxiv_1807.06906"
+      ],
+      "top2": [
+        "arxiv_1807.06906"
+      ],
+      "hit": true
+    },
+    {
+      "name": "pareto",
+      "goal": "精度与参数规模折中",
+      "terms": [
+        "帕累托前沿",
+        "multi-objective",
+        "参数量"
+      ],
+      "accept": [
+        "arxiv_2105.01015"
+      ],
+      "top2": [
+        "arxiv_2105.01015"
+      ],
+      "hit": true
+    },
+    {
+      "name": "effect",
+      "goal": "参数重要性和交互",
+      "terms": [
+        "参数重要性",
+        "fANOVA",
+        "超参数交互"
+      ],
+      "accept": [
+        "arxiv_2009.02078"
+      ],
+      "top2": [
+        "arxiv_2009.02078"
+      ],
+      "hit": true
+    },
+    {
+      "name": "subset",
+      "goal": "训练子集选择",
+      "terms": [
+        "梯度匹配",
+        "subset selection",
+        "训练子集"
+      ],
+      "accept": [
+        "arxiv_2203.08212"
+      ],
+      "top2": [
+        "arxiv_2203.08212"
+      ],
+      "hit": true
+    },
+    {
+      "name": "tree",
+      "goal": "结构探索与代理模型",
+      "terms": [
+        "蒙特卡洛树搜索",
+        "代理模型",
+        "tree search"
+      ],
+      "accept": [
+        "arxiv_1805.07440"
+      ],
+      "top2": [
+        "arxiv_1805.07440"
+      ],
+      "hit": true
+    }
+  ]
+}

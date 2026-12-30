@@ -1,0 +1,176 @@
+{
+  "stats": {
+    "papers": 30,
+    "edges": 55,
+    "dangling_edges": 0,
+    "digests": 30,
+    "code_papers": 0,
+    "paper_vectors": 0,
+    "symptom_vectors": 0
+  },
+  "estimated_digest_tokens": {
+    "min": 114,
+    "max": 144
+  },
+  "outcomes": "off",
+  "default": {
+    "cases": 11,
+    "hit_at_1": 11,
+    "hit_at_2": 11,
+    "accepted_slots": 22,
+    "total_slots": 22,
+    "top2": {
+      "mean_bias": [
+        "pv_post",
+        "nonstationary"
+      ],
+      "steady_sky_level": [
+        "nonstationary",
+        "revin"
+      ],
+      "ramp_amplitude": [
+        "solar_ramps",
+        "fredf"
+      ],
+      "ramp_late": [
+        "tft",
+        "timexer"
+      ],
+      "peak_bias": [
+        "quantile_super",
+        "solar_quantile"
+      ],
+      "day_two_decay": [
+        "informer",
+        "solar_emos"
+      ],
+      "daily_residual": [
+        "autoformer",
+        "fedformer"
+      ],
+      "worse_than_hint": [
+        "pv_combo",
+        "fforma"
+      ],
+      "unused_input": [
+        "timexer",
+        "cora"
+      ],
+      "overfitting": [
+        "dropout",
+        "fraug"
+      ],
+      "regime_conflict": [
+        "sparse_moe",
+        "weather_ensemble"
+      ]
+    }
+  },
+  "without_tags": {
+    "cases": 11,
+    "hit_at_1": 11,
+    "hit_at_2": 11,
+    "accepted_slots": 19,
+    "total_slots": 22,
+    "top2": {
+      "mean_bias": [
+        "pv_post",
+        "revin"
+      ],
+      "steady_sky_level": [
+        "clear_sky_index",
+        "nonstationary"
+      ],
+      "ramp_amplitude": [
+        "dilate",
+        "fedformer"
+      ],
+      "ramp_late": [
+        "tft",
+        "timexer"
+      ],
+      "peak_bias": [
+        "solar_quantile",
+        "quantile_super"
+      ],
+      "day_two_decay": [
+        "informer",
+        "solar_quantile"
+      ],
+      "daily_residual": [
+        "autoformer",
+        "fedformer"
+      ],
+      "worse_than_hint": [
+        "pv_combo",
+        "cora"
+      ],
+      "unused_input": [
+        "timexer",
+        "exo_dropout"
+      ],
+      "overfitting": [
+        "dropout",
+        "patchtst"
+      ],
+      "regime_conflict": [
+        "sparse_moe",
+        "weather_ensemble"
+      ]
+    }
+  },
+  "graph": {
+    "isolated": [
+      "clear_sky_index",
+      "dropout",
+      "fforma",
+      "peak_attention",
+      "pv_combo",
+      "solar_quantile",
+      "solar_ramps",
+      "sparse_moe",
+      "weather_ensemble"
+    ],
+    "hop2_count": {
+      "mean_bias": 5,
+      "steady_sky_level": 5,
+      "ramp_amplitude": 6,
+      "ramp_late": 6,
+      "peak_bias": 2,
+      "day_two_decay": 6,
+      "daily_residual": 7,
+      "worse_than_hint": 4,
+      "unused_input": 5,
+      "overfitting": 9,
+      "regime_conflict": 4
+    },
+    "hop2_in_top2": {
+      "mean_bias": [],
+      "steady_sky_level": [],
+      "ramp_amplitude": [],
+      "ramp_late": [],
+      "peak_bias": [],
+      "day_two_decay": [],
+      "daily_residual": [],
+      "worse_than_hint": [],
+      "unused_input": [],
+      "overfitting": [],
+      "regime_conflict": []
+    }
+  },
+  "four_requests": [
+    [
+      "tft",
+      "solar_ramps"
+    ],
+    [
+      "dropout",
+      "quantile_super"
+    ],
+    [
+      "autoformer",
+      "sparse_moe"
+    ],
+    []
+  ]
+}

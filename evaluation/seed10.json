@@ -1,0 +1,84 @@
+{
+  "mean_bias": {
+    "label": "整体偏高或偏低",
+    "example": "白天各时段偏差大多同号，先查尺度还原与校准。",
+    "accept": [
+      "pv_post",
+      "solar_emos"
+    ]
+  },
+  "steady_sky_level": {
+    "label": "平稳天气下功率水平偏差",
+    "example": "曲线形状和峰值时刻合理，平稳天仍整体偏低，检查归一化与参照尺度。",
+    "accept": [
+      "autopv"
+    ]
+  },
+  "ramp_amplitude": {
+    "label": "爬坡幅度不足",
+    "example": "变化发生时间基本正确，但升降幅度被压小，检查局部形状和频谱。",
+    "accept": [
+      "dilate"
+    ]
+  },
+  "ramp_late": {
+    "label": "爬坡滞后",
+    "example": "把预测曲线平移后误差明显下降，查预报时间对齐、外生融合和时移损失。",
+    "accept": [
+      "timexer",
+      "dilate"
+    ]
+  },
+  "peak_bias": {
+    "label": "峰值偏差",
+    "example": "白天高出力时段持续低估，检查峰值形状、限幅和损失权重。",
+    "accept": [
+      "pv_post"
+    ]
+  },
+  "day_two_decay": {
+    "label": "第二天预测退化",
+    "example": "第二天明显弱于第一天，检查时效、直接多步预测和分时效融合。",
+    "accept": [
+      "solar_emos",
+      "dlinear"
+    ]
+  },
+  "daily_residual": {
+    "label": "日周期残差",
+    "example": "误差总在同一日内时段重复，检查周期分解与跨日建模。",
+    "accept": [
+      "autoformer",
+      "dlinear"
+    ]
+  },
+  "worse_than_hint": {
+    "label": "预测弱于已有提示",
+    "example": "主干不如输入端的 TSFM 预测，先对照直通、残差校正及加权组合。",
+    "accept": [
+      "issued_profile_residual",
+      "autopv"
+    ]
+  },
+  "unused_input": {
+    "label": "输入没有起作用",
+    "example": "改变某个有效气象通道后预测几乎没变，检查变量选择和外生融合。",
+    "accept": [
+      "timexer"
+    ]
+  },
+  "overfitting": {
+    "label": "过拟合",
+    "example": "训练误差持续下降，验证表现变差，先控制容量和单个正则项。",
+    "accept": [
+      "patchtst"
+    ]
+  },
+  "regime_conflict": {
+    "label": "不同天气下的改进相互冲突",
+    "example": "平稳天有改善，突变天反而退化，尝试条件路由并保留等权对照。",
+    "accept": [
+      "weather_ensemble"
+    ]
+  }
+}

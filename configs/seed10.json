@@ -1,0 +1,21 @@
+{
+  "release_id": "v0.1.0",
+  "solarevo_commit": "96b2c2e924950b1d92497a7dcafa85c680e16a2f",
+  "paper_ids": [
+    "pv_post",
+    "solar_emos",
+    "autopv",
+    "issued_profile_residual",
+    "weather_ensemble",
+    "timexer",
+    "autoformer",
+    "patchtst",
+    "dlinear",
+    "dilate"
+  ],
+  "snippet_descriptions": {
+    "dlinear": "原创示例 split_history 将 [B,T] 历史拆为同形趋势和余项。",
+    "patchtst": "原创示例 patchify_history 按时间轴把 [B,C,T] 转为 [B,C,N,L]。",
+    "issued_profile_residual": "原创示例 issued_profile_features 仅用同次起报的提示 [B,P] 生成 [B,P,3]。"
+  }
+}

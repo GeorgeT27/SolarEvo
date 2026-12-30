@@ -1,0 +1,46 @@
+{
+  "integrity_check": "ok",
+  "sqlite_version": "3.53.1",
+  "schema_version": 1,
+  "counts": {
+    "papers": 10,
+    "papers_fts": 10,
+    "digests": 10,
+    "citation_edges": 9
+  },
+  "tag_counts": {
+    "mean_bias": 2,
+    "peak_bias": 1,
+    "day_two_decay": 2,
+    "steady_sky_level": 1,
+    "worse_than_hint": 2,
+    "regime_conflict": 1,
+    "ramp_late": 2,
+    "unused_input": 1,
+    "daily_residual": 1,
+    "overfitting": 1,
+    "ramp_amplitude": 1
+  },
+  "mock_cli": {
+    "symptoms": [
+      "unused_input"
+    ],
+    "ids": [
+      "timexer",
+      "autopv"
+    ],
+    "stripped_sft_samples": 2
+  },
+  "mock_ramp": {
+    "symptoms": [
+      "ramp_late"
+    ],
+    "ids": [
+      "timexer",
+      "dilate"
+    ],
+    "stripped_sft_samples": 2,
+    "explicit_citation_removed": true
+  },
+  "training": "not_run"
+}

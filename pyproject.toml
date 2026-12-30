@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "solarevo-kb"
+version = "0.2.0"
+description = "Offline corpus preparation and release tools for SolarEvo paper_rag"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26,<3", "PyYAML>=6,<7", "pypdf>=5,<7"]
+
+[project.optional-dependencies]
+examples = ["torch>=2.2"]
+semantic = ["torch>=2.2", "transformers>=4.45,<6"]
+dev = ["ruff>=0.9"]
+
+[project.scripts]
+solarevo-kb = "solarevo_kb.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["releases","src/solarevo_kb/example_snippets.py"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]

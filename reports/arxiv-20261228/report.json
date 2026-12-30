@@ -1,0 +1,3407 @@
+{
+  "source": "arXiv",
+  "examined": 90,
+  "selected": 89,
+  "counts": {
+    "time_series": 36,
+    "photovoltaic": 30,
+    "deep_learning_tuning": 33
+  },
+  "queries": {
+    "time_series": "(ti:\"time series\" OR abs:\"time series\" OR ti:\"timeseries\" OR abs:\"timeseries\" OR ti:\"long term series forecasting\" OR abs:\"long term series forecasting\" OR ti:\"sequence forecasting\" OR abs:\"sequence forecasting\" OR ti:\"multi step forecasting\" OR abs:\"multi step forecasting\" OR ti:\"multi step prediction\" OR abs:\"multi step prediction\" OR ti:\"multi horizon forecasting\" OR abs:\"multi horizon forecasting\" OR ti:\"forecast model averaging\" OR abs:\"forecast model averaging\" OR ti:\"时间序列\" OR abs:\"时间序列\" OR ti:\"时序分析\" OR abs:\"时序分析\" OR ti:\"时序建模\" OR abs:\"时序建模\" OR ti:\"时序预测\" OR abs:\"时序预测\" OR ti:\"多步预测\" OR abs:\"多步预测\" OR ti:\"多时域预测\" OR abs:\"多时域预测\")",
+    "photovoltaic": "(ti:\"photovoltaic\" OR abs:\"photovoltaic\" OR ti:\"photovoltaics\" OR abs:\"photovoltaics\" OR ti:\"PV power\" OR abs:\"PV power\" OR ti:\"PV output\" OR abs:\"PV output\" OR ti:\"PV generation\" OR abs:\"PV generation\" OR ti:\"PV forecasting\" OR abs:\"PV forecasting\" OR ti:\"PV forecasts\" OR abs:\"PV forecasts\" OR ti:\"PV forecast\" OR abs:\"PV forecast\" OR ti:\"PV plant\" OR abs:\"PV plant\" OR ti:\"PV plants\" OR abs:\"PV plants\" OR ti:\"PV system\" OR abs:\"PV system\" OR ti:\"PV systems\" OR abs:\"PV systems\" OR ti:\"solar PV\" OR abs:\"solar PV\" OR ti:\"solar power\" OR abs:\"solar power\" OR ti:\"solar energy\" OR abs:\"solar energy\" OR ti:\"solar irradiance\" OR abs:\"solar irradiance\" OR ti:\"solar radiation\" OR abs:\"solar radiation\" OR ti:\"solar forecasting\" OR abs:\"solar forecasting\" OR ti:\"solar ramp\" OR abs:\"solar ramp\" OR ti:\"光伏\" OR abs:\"光伏\" OR ti:\"太阳能发电\" OR abs:\"太阳能发电\" OR ti:\"太阳辐照\" OR abs:\"太阳辐照\" OR ti:\"太阳辐射\" OR abs:\"太阳辐射\") AND (ti:\"forecast\" OR abs:\"forecast\" OR ti:\"forecasting\" OR abs:\"forecasting\" OR ti:\"forecasts\" OR abs:\"forecasts\" OR ti:\"prediction\" OR abs:\"prediction\" OR ti:\"predictions\" OR abs:\"predictions\" OR ti:\"nowcasting\" OR abs:\"nowcasting\" OR ti:\"predict\" OR abs:\"predict\" OR ti:\"predicting\" OR abs:\"predicting\" OR ti:\"ramp events\" OR abs:\"ramp events\" OR ti:\"预测\" OR abs:\"预测\" OR ti:\"预报\" OR abs:\"预报\" OR ti:\"爬坡\" OR abs:\"爬坡\")",
+    "deep_learning_tuning": "(ti:\"deep learning\" OR abs:\"deep learning\" OR ti:\"deep neural\" OR abs:\"deep neural\" OR ti:\"neural network\" OR abs:\"neural network\" OR ti:\"neural networks\" OR abs:\"neural networks\" OR ti:\"neural architecture\" OR abs:\"neural architecture\" OR ti:\"deep model\" OR abs:\"deep model\" OR ti:\"deep models\" OR abs:\"deep models\" OR ti:\"transformer\" OR abs:\"transformer\" OR ti:\"transformers\" OR abs:\"transformers\" OR ti:\"LSTM\" OR abs:\"LSTM\" OR ti:\"GRU\" OR abs:\"GRU\" OR ti:\"CNN\" OR abs:\"CNN\" OR ti:\"RNN\" OR abs:\"RNN\" OR ti:\"DNN\" OR abs:\"DNN\" OR ti:\"深度学习\" OR abs:\"深度学习\" OR ti:\"深度模型\" OR abs:\"深度模型\" OR ti:\"神经网络\" OR abs:\"神经网络\" OR ti:\"神经架构\" OR abs:\"神经架构\") AND (ti:\"hyperparameter optimization\" OR abs:\"hyperparameter optimization\" OR ti:\"hyperparameter optimisation\" OR abs:\"hyperparameter optimisation\" OR ti:\"hyperparameter tuning\" OR abs:\"hyperparameter tuning\" OR ti:\"hyperparameter selection\" OR abs:\"hyperparameter selection\" OR ti:\"hyperparameter search\" OR abs:\"hyperparameter search\" OR ti:\"hyper parameter optimization\" OR abs:\"hyper parameter optimization\" OR ti:\"hyper parameter tuning\" OR abs:\"hyper parameter tuning\" OR ti:\"hyper parameter search\" OR abs:\"hyper parameter search\" OR ti:\"tuning hyperparameters\" OR abs:\"tuning hyperparameters\" OR ti:\"tune hyperparameters\" OR abs:\"tune hyperparameters\" OR ti:\"Bayesian optimization\" OR abs:\"Bayesian optimization\" OR ti:\"HPO\" OR abs:\"HPO\" OR ti:\"Hyperband\" OR abs:\"Hyperband\" OR ti:\"successive halving\" OR abs:\"successive halving\" OR ti:\"neural architecture search\" OR abs:\"neural architecture search\" OR ti:\"learning rate schedule\" OR abs:\"learning rate schedule\" OR ti:\"learning rate tuning\" OR abs:\"learning rate tuning\" OR ti:\"learning rate scheduling\" OR abs:\"learning rate scheduling\" OR ti:\"population based training\" OR abs:\"population based training\" OR ti:\"调参\" OR abs:\"调参\" OR ti:\"超参数优化\" OR abs:\"超参数优化\" OR ti:\"超参优化\" OR abs:\"超参优化\" OR ti:\"超参数搜索\" OR abs:\"超参数搜索\" OR ti:\"超参搜索\" OR abs:\"超参搜索\" OR ti:\"超参数调优\" OR abs:\"超参数调优\" OR ti:\"超参调优\" OR abs:\"超参调优\" OR ti:\"贝叶斯优化\" OR abs:\"贝叶斯优化\" OR ti:\"学习率调度\" OR abs:\"学习率调度\" OR ti:\"神经架构搜索\" OR abs:\"神经架构搜索\")"
+  },
+  "papers": {
+    "arxiv_2201.12740": {
+      "title": "FEDformer: Frequency Enhanced Decomposed Transformer for Long-term Series Forecasting",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2201.12740v3",
+      "arxiv_id": "2201.12740v3",
+      "published": "2022-01-30T06:24:25Z",
+      "updated": "2022-06-16T08:11:34Z",
+      "authors": [
+        "Tian Zhou",
+        "Ziqing Ma",
+        "Qingsong Wen",
+        "Xue Wang",
+        "Liang Sun",
+        "Rong Jin"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 1
+      }
+    },
+    "arxiv_2308.05566": {
+      "title": "AutoGluon-TimeSeries: AutoML for Probabilistic Time Series Forecasting",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2308.05566v1",
+      "arxiv_id": "2308.05566v1",
+      "published": "2023-08-10T13:28:59Z",
+      "updated": "2023-08-10T13:28:59Z",
+      "authors": [
+        "Oleksandr Shchur",
+        "Caner Turkmen",
+        "Nick Erickson",
+        "Huibin Shen",
+        "Alexander Shirkov",
+        "Tony Hu",
+        "Yuyang Wang"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 2
+      }
+    },
+    "arxiv_2609.28582": {
+      "title": "SGA: Uncertainty Quantification for Multi-Step Forecasting in Time Series Foundation Models",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2609.28582v1",
+      "arxiv_id": "2609.28582v1",
+      "published": "2026-09-23T13:19:54Z",
+      "updated": "2026-09-23T13:19:54Z",
+      "authors": [
+        "Xin-Yu Hu",
+        "Shuang Liang",
+        "Cheng Feng",
+        "Shao-Qun Zhang"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 3
+      }
+    },
+    "arxiv_2402.08373": {
+      "title": "Time-Series Classification for Dynamic Strategies in Multi-Step Forecasting",
+      "year": 2024,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2402.08373v1",
+      "arxiv_id": "2402.08373v1",
+      "published": "2024-02-13T11:10:14Z",
+      "updated": "2024-02-13T11:10:14Z",
+      "authors": [
+        "Riku Green",
+        "Grant Stevens",
+        "Telmo de Menezes e Silva Filho",
+        "Zahraa Abdallah"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 4
+      }
+    },
+    "arxiv_1912.09363": {
+      "title": "Temporal Fusion Transformers for Interpretable Multi-horizon Time Series Forecasting",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1912.09363v3",
+      "arxiv_id": "1912.09363v3",
+      "published": "2019-12-19T16:45:40Z",
+      "updated": "2020-09-27T14:17:28Z",
+      "authors": [
+        "Bryan Lim",
+        "Sercan O. Arik",
+        "Nicolas Loeff",
+        "Tomas Pfister"
+      ],
+      "categories": [
+        "stat.ML",
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 5
+      }
+    },
+    "arxiv_2306.06895": {
+      "title": "MPPN: Multi-Resolution Periodic Pattern Network For Long-Term Time Series Forecasting",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2306.06895v1",
+      "arxiv_id": "2306.06895v1",
+      "published": "2023-06-12T07:00:37Z",
+      "updated": "2023-06-12T07:00:37Z",
+      "authors": [
+        "Xing Wang",
+        "Zhendong Wang",
+        "Kexin Yang",
+        "Junlan Feng",
+        "Zhiyan Song",
+        "Chao Deng",
+        "Lin zhu"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 6
+      }
+    },
+    "arxiv_2601.10863": {
+      "title": "Beyond Accuracy: A Stability-Aware Metric for Multi-Horizon Forecasting",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2601.10863v3",
+      "arxiv_id": "2601.10863v3",
+      "published": "2026-01-15T21:26:57Z",
+      "updated": "2026-04-22T19:01:05Z",
+      "authors": [
+        "Chutian Ma",
+        "Grigorii Pomazkin",
+        "Giacinto Paolo Saggese",
+        "Paul Smith"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 7
+      }
+    },
+    "arxiv_2503.21251": {
+      "title": "Dual-Splitting Conformal Prediction for Multi-Step Time Series Forecasting",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2503.21251v1",
+      "arxiv_id": "2503.21251v1",
+      "published": "2025-03-27T08:17:18Z",
+      "updated": "2025-03-27T08:17:18Z",
+      "authors": [
+        "Qingdi Yu",
+        "Zhiwei Cao",
+        "Ruihang Wang",
+        "Zhen Yang",
+        "Lijun Deng",
+        "Min Hu",
+        "Yong Luo",
+        "Xin Zhou"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI"
+      ],
+      "doi": "10.1016/j.asoc.2025.113825",
+      "journal_ref": "Applied Soft Computing, Volume 184, Part B, (December 2025), 113825",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 8
+      }
+    },
+    "arxiv_1904.08064": {
+      "title": "Forecasting with time series imaging",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1904.08064v3",
+      "arxiv_id": "1904.08064v3",
+      "published": "2019-04-17T03:18:45Z",
+      "updated": "2020-06-05T03:13:12Z",
+      "authors": [
+        "Xixi Li",
+        "Yanfei Kang",
+        "Feng Li"
+      ],
+      "categories": [
+        "stat.ML",
+        "cs.CV",
+        "cs.LG",
+        "stat.CO"
+      ],
+      "doi": "10.1016/j.eswa.2020.113680",
+      "journal_ref": "Expert Systems with Applications (2020)",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 9
+      }
+    },
+    "arxiv_2612.37910": {
+      "title": "Quantum Echo State Networks for Multi-Step Forecasting of Chaotic Dynamics",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2612.37910v1",
+      "arxiv_id": "2612.37910v1",
+      "published": "2026-12-22T20:48:00Z",
+      "updated": "2026-12-22T20:48:00Z",
+      "authors": [
+        "Giorgio Panichi",
+        "Francesco Monzani",
+        "Enrico Prati"
+      ],
+      "categories": [
+        "quant-ph"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 10
+      }
+    },
+    "arxiv_2601.20845": {
+      "title": "PatchFormer: A Patch-Based Time Series Foundation Model with Hierarchical Masked Reconstruction and Cross-Domain Transfer Learning for Zero-Shot Multi-Horizon Forecasting",
+      "year": 2026,
+      "status": "withdrawal_notice",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2601.20845v2",
+      "arxiv_id": "2601.20845v2",
+      "published": "2026-01-28T18:45:45Z",
+      "updated": "2026-09-06T08:51:47Z",
+      "authors": [
+        "Olaf Yunus Laitinen Imanov",
+        "Derya Umut Kulali",
+        "Taner Yilmaz"
+      ],
+      "categories": [
+        "cs.LG",
+        "eess.SP"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": true,
+      "retrieved_by": {
+        "time_series": 11
+      }
+    },
+    "arxiv_2511.00035": {
+      "title": "Neural Architecture Search for global multi-step Forecasting of Energy Production Time Series",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ],
+        "deep_learning_tuning": [
+          {
+            "term": "neural architecture",
+            "field": "title"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2511.00035v1",
+      "arxiv_id": "2511.00035v1",
+      "published": "2025-10-27T15:56:37Z",
+      "updated": "2025-10-27T15:56:37Z",
+      "authors": [
+        "Georg Velev",
+        "Stefan Lessmann"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 12
+      }
+    },
+    "arxiv_2610.12586": {
+      "title": "Realism VS Accuracy: Event Sequence Forecasting from a Generative Modeling Perspective",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "sequence forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2610.12586v1",
+      "arxiv_id": "2610.12586v1",
+      "published": "2026-10-08T18:07:47Z",
+      "updated": "2026-10-08T18:07:47Z",
+      "authors": [
+        "Dmitry Osin",
+        "Egor Surkov",
+        "Petr Mokrov",
+        "Igor Udovichenko",
+        "Ivan Karpukhin",
+        "Evgeny Burnaev",
+        "Egor Shvetsov",
+        "Alexander Korotin"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 13
+      }
+    },
+    "arxiv_1808.06865": {
+      "title": "Machine Learning for Spatiotemporal Sequence Forecasting: A Survey",
+      "year": 2018,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "sequence forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1808.06865v1",
+      "arxiv_id": "1808.06865v1",
+      "published": "2018-08-21T12:17:08Z",
+      "updated": "2018-08-21T12:17:08Z",
+      "authors": [
+        "Xingjian Shi",
+        "Dit-Yan Yeung"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 14
+      }
+    },
+    "arxiv_2306.05035": {
+      "title": "Does Long-Term Series Forecasting Need Complex Attention and Extra Long Inputs?",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ],
+        "deep_learning_tuning": [
+          {
+            "term": "transformer",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2306.05035v3",
+      "arxiv_id": "2306.05035v3",
+      "published": "2023-06-08T08:37:49Z",
+      "updated": "2024-02-04T04:42:26Z",
+      "authors": [
+        "Daojun Liang",
+        "Haixia Zhang",
+        "Dongfeng Yuan",
+        "Xiaoyan Ma",
+        "Dongyang Li",
+        "Minggao Zhang"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 15
+      }
+    },
+    "arxiv_2412.20510": {
+      "title": "Stratify: Unifying Multi-Step Forecasting Strategies",
+      "year": 2024,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "multi step forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2412.20510v1",
+      "arxiv_id": "2412.20510v1",
+      "published": "2024-12-29T16:06:46Z",
+      "updated": "2024-12-29T16:06:46Z",
+      "authors": [
+        "Riku Green",
+        "Grant Stevens",
+        "Zahraa Abdallah",
+        "Telmo M. Silva Filho"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 16
+      }
+    },
+    "arxiv_2306.14563": {
+      "title": "Multi-output Ensembles for Multi-step Forecasting",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2306.14563v1",
+      "arxiv_id": "2306.14563v1",
+      "published": "2023-06-26T10:21:26Z",
+      "updated": "2023-06-26T10:21:26Z",
+      "authors": [
+        "Vitor Cerqueira",
+        "Luis Torgo"
+      ],
+      "categories": [
+        "stat.ML",
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 17
+      }
+    },
+    "arxiv_2510.04487": {
+      "title": "Forking-Sequences: Statistically and Computationally Efficient Multi-Horizon Forecasting with Reduced Volatility",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2510.04487v5",
+      "arxiv_id": "2510.04487v5",
+      "published": "2025-10-06T04:51:06Z",
+      "updated": "2026-07-10T03:07:42Z",
+      "authors": [
+        "Willa Potosnak",
+        "Malcolm Wolff",
+        "Mengfei Cao",
+        "Ruijun Ma",
+        "Tatiana Konstantinova",
+        "Dmitry Efimov",
+        "Michael W. Mahoney",
+        "Boris Oreshkin",
+        "Kin G. Olivares"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 18
+      }
+    },
+    "arxiv_2602.04714": {
+      "title": "Bounded-Abstention Multi-horizon Time-series Forecasting",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2602.04714v1",
+      "arxiv_id": "2602.04714v1",
+      "published": "2026-02-04T16:25:34Z",
+      "updated": "2026-02-04T16:25:34Z",
+      "authors": [
+        "Luca Stradiotti",
+        "Laurens Devos",
+        "Anna Monreale",
+        "Jesse Davis",
+        "Andrea Pugnana"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 19
+      }
+    },
+    "arxiv_2011.13174": {
+      "title": "Explainable Tensorized Neural Ordinary Differential Equations forArbitrary-step Time Series Prediction",
+      "year": 2020,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2011.13174v1",
+      "arxiv_id": "2011.13174v1",
+      "published": "2020-11-26T08:29:50Z",
+      "updated": "2020-11-26T08:29:50Z",
+      "authors": [
+        "Penglei Gao",
+        "Xi Yang",
+        "Rui Zhang",
+        "Kaizhu Huang"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": "10.1109/TKDE.2022.3167536",
+      "journal_ref": "IEEE Transactions on Knowledge and Data Engineering (TKDE2022)",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 20
+      }
+    },
+    "arxiv_2512.12116": {
+      "title": "Neural CDEs as Correctors for Learned Time Series Models",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2512.12116v3",
+      "arxiv_id": "2512.12116v3",
+      "published": "2025-12-13T01:17:05Z",
+      "updated": "2026-05-08T01:30:43Z",
+      "authors": [
+        "Muhammad Bilal Shahid",
+        "Zhanhong Jiang",
+        "Prajwal Koirala",
+        "Soumik Sarkar",
+        "Cody Fleming"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 21
+      }
+    },
+    "arxiv_2301.08871": {
+      "title": "Ti-MAE: Self-Supervised Masked Time Series Autoencoders",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2301.08871v1",
+      "arxiv_id": "2301.08871v1",
+      "published": "2023-01-21T03:20:23Z",
+      "updated": "2023-01-21T03:20:23Z",
+      "authors": [
+        "Zhe Li",
+        "Zhongwen Rao",
+        "Lujia Pan",
+        "Pengyun Wang",
+        "Zenglin Xu"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 22
+      }
+    },
+    "arxiv_2102.08137": {
+      "title": "Spatio-Temporal Multi-step Prediction of Influenza Outbreaks",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "multi step prediction",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2102.08137v1",
+      "arxiv_id": "2102.08137v1",
+      "published": "2021-02-16T13:17:11Z",
+      "updated": "2021-02-16T13:17:11Z",
+      "authors": [
+        "Jie Zhang",
+        "Kazumitsu Nawata",
+        "Hongyan Wu"
+      ],
+      "categories": [
+        "cs.CY",
+        "cs.AI",
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 23
+      }
+    },
+    "arxiv_2510.02224": {
+      "title": "Efficiently Generating Correlated Sample Paths from Multi-step Time Series Foundation Models",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2510.02224v1",
+      "arxiv_id": "2510.02224v1",
+      "published": "2025-10-02T17:08:58Z",
+      "updated": "2025-10-02T17:08:58Z",
+      "authors": [
+        "Ethan Baron",
+        "Boris Oreshkin",
+        "Ruijun Ma",
+        "Hanyu Zhang",
+        "Kari Torkkola",
+        "Michael W. Mahoney",
+        "Andrew Gordon Wilson",
+        "Tatiana Konstantinova"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": "Recent Advances in Time Series Foundation Models: Have We Reached the BERT Moment? (NeurIPS 2025 Workshop)",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 24
+      }
+    },
+    "arxiv_2310.20218": {
+      "title": "A Systematic Review for Transformer-based Long-term Series Forecasting",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2310.20218v1",
+      "arxiv_id": "2310.20218v1",
+      "published": "2023-10-31T06:37:51Z",
+      "updated": "2023-10-31T06:37:51Z",
+      "authors": [
+        "Liyilei Su",
+        "Xumin Zuo",
+        "Rui Li",
+        "Xin Wang",
+        "Heng Zhao",
+        "Bingding Huang"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 25
+      }
+    },
+    "arxiv_2611.12004": {
+      "title": "Conformal Prediction for Multi-Step Forecasting: Conditional Coverage and Sharp Score Calibration Rates",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2611.12004v1",
+      "arxiv_id": "2611.12004v1",
+      "published": "2026-11-09T07:39:58Z",
+      "updated": "2026-11-09T07:39:58Z",
+      "authors": [
+        "Siyuan He",
+        "Yuhong Yang"
+      ],
+      "categories": [
+        "stat.ME",
+        "math.ST",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 26
+      }
+    },
+    "arxiv_1903.02540": {
+      "title": "Autoregressive Convolutional Recurrent Neural Network for Univariate and Multivariate Time Series Prediction",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1903.02540v1",
+      "arxiv_id": "1903.02540v1",
+      "published": "2019-03-06T18:37:05Z",
+      "updated": "2019-03-06T18:37:05Z",
+      "authors": [
+        "Matteo Maggiolo",
+        "Gerasimos Spanakis"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 27
+      }
+    },
+    "arxiv_2111.04942": {
+      "title": "Learning from Multiple Time Series: A Deep Disentangled Approach to Diversified Time Series Forecasting",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2111.04942v1",
+      "arxiv_id": "2111.04942v1",
+      "published": "2021-11-09T03:52:24Z",
+      "updated": "2021-11-09T03:52:24Z",
+      "authors": [
+        "Ling Chen",
+        "Weiqi Chen",
+        "Binqing Wu",
+        "Youdong Zhang",
+        "Bo Wen",
+        "Chenghu Yang"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 28
+      }
+    },
+    "arxiv_2407.10768": {
+      "title": "ISMRNN: An Implicitly Segmented RNN Method with Mamba for Long-Term Time Series Forecasting",
+      "year": 2024,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2407.10768v5",
+      "arxiv_id": "2407.10768v5",
+      "published": "2024-07-15T14:50:15Z",
+      "updated": "2024-08-04T07:53:03Z",
+      "authors": [
+        "GaoXiang Zhao",
+        "Li Zhou",
+        "XiaoQiang Wang"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 29
+      }
+    },
+    "arxiv_2509.10324": {
+      "title": "ARMA Block: A CNN-Based Autoregressive and Moving Average Module for Long-Term Time Series Forecasting",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2509.10324v1",
+      "arxiv_id": "2509.10324v1",
+      "published": "2025-09-12T15:03:49Z",
+      "updated": "2025-09-12T15:03:49Z",
+      "authors": [
+        "Myung Jin Kim",
+        "YeongHyeon Park",
+        "Il Dong Yun"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "time_series": 30
+      }
+    },
+    "arxiv_2603.15564": {
+      "title": "Predictive Uncertainty in Short-Term PV Forecasting under Missing Data: A Multiple Imputation Approach",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2603.15564v1",
+      "arxiv_id": "2603.15564v1",
+      "published": "2026-03-16T17:26:08Z",
+      "updated": "2026-03-16T17:26:08Z",
+      "authors": [
+        "Parastoo Pashmchi",
+        "Jérôme Benoit",
+        "Motonobu Kanagawa"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.AP",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 1
+      }
+    },
+    "arxiv_2601.04751": {
+      "title": "Intraday spatiotemporal PV power prediction at national scale using satellite-based solar forecast models",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2601.04751v1",
+      "arxiv_id": "2601.04751v1",
+      "published": "2026-01-08T09:15:14Z",
+      "updated": "2026-01-08T09:15:14Z",
+      "authors": [
+        "Luca Lanzilao",
+        "Angela Meyer"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 2
+      }
+    },
+    "arxiv_2111.08809": {
+      "title": "A TCN-based Hybrid Forecasting Framework for Hours-ahead Utility-scale PV Forecasting",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "PV power",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2111.08809v2",
+      "arxiv_id": "2111.08809v2",
+      "published": "2021-11-16T22:23:03Z",
+      "updated": "2022-08-17T13:10:19Z",
+      "authors": [
+        "Yiyan Li",
+        "Lidong Song",
+        "Si Zhang",
+        "Laura Kraus",
+        "Taylor Adcox",
+        "Roger Willardson",
+        "Abhishek Komandur",
+        "Ning Lu"
+      ],
+      "categories": [
+        "eess.SP"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 3
+      }
+    },
+    "arxiv_2508.15508": {
+      "title": "Post-processing of ensemble photovoltaic power forecasts with distributional and quantile regression methods",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2508.15508v1",
+      "arxiv_id": "2508.15508v1",
+      "published": "2025-08-21T12:35:29Z",
+      "updated": "2025-08-21T12:35:29Z",
+      "authors": [
+        "Martin János Mayer",
+        "Ágnes Baran",
+        "Sebastian Lerch",
+        "Nina Horat",
+        "Dazhi Yang",
+        "Sándor Baran"
+      ],
+      "categories": [
+        "stat.AP"
+      ],
+      "doi": "10.1016/j.solener.2026.114361",
+      "journal_ref": "Solar Energy 307 (2026), paper 114361",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 4
+      }
+    },
+    "arxiv_2111.02092": {
+      "title": "What drives the accuracy of PV output forecasts?",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2111.02092v1",
+      "arxiv_id": "2111.02092v1",
+      "published": "2021-11-03T09:21:07Z",
+      "updated": "2021-11-03T09:21:07Z",
+      "authors": [
+        "Thi Ngoc Nguyen",
+        "Felix Müsgens"
+      ],
+      "categories": [
+        "stat.AP",
+        "econ.EM",
+        "stat.ME"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 5
+      }
+    },
+    "arxiv_2610.16110": {
+      "title": "Constructed regional photovoltaic generation fields improve ultra-short-term distributed solar forecasting",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ],
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2610.16110v1",
+      "arxiv_id": "2610.16110v1",
+      "published": "2026-10-12T03:17:25Z",
+      "updated": "2026-10-12T03:17:25Z",
+      "authors": [
+        "Dayin Chen",
+        "Xiaodan Shi",
+        "Xin Xu",
+        "Zhongyue Su",
+        "Shibo Zhu",
+        "Dongxiao Zhang",
+        "Yuntian Chen",
+        "Jinyue Yan"
+      ],
+      "categories": [
+        "cs.AI",
+        "cs.CE"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 6
+      }
+    },
+    "arxiv_1910.05944": {
+      "title": "Short-term photovoltaic generation forecasting using multiple heterogenous sources of data",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1910.05944v1",
+      "arxiv_id": "1910.05944v1",
+      "published": "2019-10-14T07:00:16Z",
+      "updated": "2019-10-14T07:00:16Z",
+      "authors": [
+        "Kevin Bellinguer",
+        "Robin Girard",
+        "Guillaume Bontron",
+        "Georges Kariniotakis"
+      ],
+      "categories": [
+        "stat.AP",
+        "eess.SP"
+      ],
+      "doi": null,
+      "journal_ref": "36th European PV Solar Energy Conference and Exhibition (EU PVSEC), WIP Renewable Energies, Sep 2019, Marseille, France",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 7
+      }
+    },
+    "arxiv_2610.27763": {
+      "title": "Foundation-Style Pretraining for Scalable and Transferable Distributed PV Forecasting",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ],
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2610.27763v1",
+      "arxiv_id": "2610.27763v1",
+      "published": "2026-10-20T07:26:31Z",
+      "updated": "2026-10-20T07:26:31Z",
+      "authors": [
+        "Dayin Chen",
+        "Xiaodan Shi",
+        "Xin Xu",
+        "Zhongyue Su",
+        "Shibo Zhu",
+        "Ruizhe Deng",
+        "Dongxiao Zhang",
+        "Yuntian Chen",
+        "Jinyue Yan"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 8
+      }
+    },
+    "arxiv_2608.25703": {
+      "title": "The Impact of PV Generation Forecast and Multi-Objective Control Policy on Optimal Operation of Grid Connected PV-BESS Microgrid",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2608.25703v1",
+      "arxiv_id": "2608.25703v1",
+      "published": "2026-08-26T12:19:57Z",
+      "updated": "2026-08-26T12:19:57Z",
+      "authors": [
+        "Berhane Darsene Dimd",
+        "Steve Voller",
+        "Ole-Morten Midtgård"
+      ],
+      "categories": [
+        "eess.SY"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 9
+      }
+    },
+    "arxiv_2609.26959": {
+      "title": "Transfer Learning with Conformalized Quantile Regression for Solar PV Forecasting Under Load-Shedding-Driven Data Scarcity",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2609.26959v2",
+      "arxiv_id": "2609.26959v2",
+      "published": "2026-09-22T18:49:40Z",
+      "updated": "2026-10-01T07:47:57Z",
+      "authors": [
+        "Rakib Abdullah",
+        "K. M. Tahlil Mahfuz Faruk"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 10
+      }
+    },
+    "arxiv_2603.26596": {
+      "title": "Characterization and forecasting of national-scale solar power ramp events",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2603.26596v1",
+      "arxiv_id": "2603.26596v1",
+      "published": "2026-03-27T16:56:46Z",
+      "updated": "2026-03-27T16:56:46Z",
+      "authors": [
+        "Luca Lanzilao",
+        "Angela Meyer"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 11
+      }
+    },
+    "arxiv_2505.03188": {
+      "title": "Transformers Applied to Short-term Solar PV Power Output Forecasting",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2505.03188v1",
+      "arxiv_id": "2505.03188v1",
+      "published": "2025-05-06T05:14:17Z",
+      "updated": "2025-05-06T05:14:17Z",
+      "authors": [
+        "Andea Scott",
+        "Sindhu Sreedhara",
+        "Folasade Ayoola"
+      ],
+      "categories": [
+        "cs.CE"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 12
+      }
+    },
+    "arxiv_2605.03165": {
+      "title": "Ultra-Short-Term Photovoltaic Ramp Forecasting via Physics-Guided Generative Sky Video Prediction",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2605.03165v2",
+      "arxiv_id": "2605.03165v2",
+      "published": "2026-05-04T21:22:14Z",
+      "updated": "2026-09-06T14:05:55Z",
+      "authors": [
+        "Siyuan Wang",
+        "Fengqi You"
+      ],
+      "categories": [
+        "eess.SY"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 13
+      }
+    },
+    "arxiv_2107.13875": {
+      "title": "Spatio-temporal graph neural networks for multi-site PV power forecasting",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ],
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2107.13875v2",
+      "arxiv_id": "2107.13875v2",
+      "published": "2021-07-29T10:15:01Z",
+      "updated": "2021-11-01T19:31:26Z",
+      "authors": [
+        "Jelena Simeunović",
+        "Baptiste Schubnel",
+        "Pierre-Jean Alet",
+        "Rafael E. Carrillo"
+      ],
+      "categories": [
+        "cs.LG",
+        "eess.SP"
+      ],
+      "doi": "10.1109/TSTE.2021.3125200",
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 14
+      }
+    },
+    "arxiv_2301.05911": {
+      "title": "Day-Ahead PV Power Forecasting Based on MSTL-TFT",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2301.05911v2",
+      "arxiv_id": "2301.05911v2",
+      "published": "2023-01-14T12:51:10Z",
+      "updated": "2023-01-31T08:29:22Z",
+      "authors": [
+        "Xuetao Jiang",
+        "Meiyu Jiang",
+        "Qingguo Zhou"
+      ],
+      "categories": [
+        "cs.LG",
+        "eess.SY"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 15
+      }
+    },
+    "arxiv_2603.22343": {
+      "title": "Cloud-Edge Collaborative Large Models for Robust Photovoltaic Power Forecasting",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2603.22343v2",
+      "arxiv_id": "2603.22343v2",
+      "published": "2026-03-21T20:09:22Z",
+      "updated": "2026-03-25T05:37:35Z",
+      "authors": [
+        "Nan Qiao",
+        "Shuning Wang",
+        "Sijing Duan",
+        "Wenpeng Cui",
+        "Yuzhe Chen",
+        "Qingchen Yang",
+        "Xingyuan Hua",
+        "Ju Ren"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.NI"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 16
+      }
+    },
+    "arxiv_2207.00913": {
+      "title": "SKIPP'D: a SKy Images and Photovoltaic Power Generation Dataset for Short-term Solar Forecasting",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2207.00913v1",
+      "arxiv_id": "2207.00913v1",
+      "published": "2022-07-02T21:52:50Z",
+      "updated": "2022-07-02T21:52:50Z",
+      "authors": [
+        "Yuhao Nie",
+        "Xiatong Li",
+        "Andea Scott",
+        "Yuchi Sun",
+        "Vignesh Venugopal",
+        "Adam Brandt"
+      ],
+      "categories": [
+        "cs.CV",
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 17
+      }
+    },
+    "arxiv_1910.10065": {
+      "title": "Enhanced Evolutionary Symbolic Regression Via Genetic Programming for PV Power Forecasting",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1910.10065v1",
+      "arxiv_id": "1910.10065v1",
+      "published": "2019-10-21T14:30:24Z",
+      "updated": "2019-10-21T14:30:24Z",
+      "authors": [
+        "Mohamed Massaoudi",
+        "Ines Chihi",
+        "Lilia Sidhom",
+        "Mohamed Trabelsi",
+        "Shady S. Refaat",
+        "Fakhreddine S. Oueslati"
+      ],
+      "categories": [
+        "eess.SP",
+        "eess.SY"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 18
+      }
+    },
+    "arxiv_2112.13974": {
+      "title": "A Moment in the Sun: Solar Nowcasting from Multispectral Satellite Data using Self-Supervised Learning",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2112.13974v1",
+      "arxiv_id": "2112.13974v1",
+      "published": "2021-12-28T03:13:44Z",
+      "updated": "2021-12-28T03:13:44Z",
+      "authors": [
+        "Akansha Singh Bansal",
+        "Trapit Bansal",
+        "David Irwin"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.CV"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 19
+      }
+    },
+    "arxiv_2212.06797": {
+      "title": "AutoPV: Automated photovoltaic forecasts with limited information using an ensemble of pre-trained models",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecasting",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2212.06797v1",
+      "arxiv_id": "2212.06797v1",
+      "published": "2022-12-13T18:29:03Z",
+      "updated": "2022-12-13T18:29:03Z",
+      "authors": [
+        "Stefan Meisenbacher",
+        "Benedikt Heidrich",
+        "Tim Martin",
+        "Ralf Mikut",
+        "Veit Hagenmeyer"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": "10.1145/3575813.3597348",
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 20
+      }
+    },
+    "arxiv_2602.15782": {
+      "title": "Meteorological data and Sky Images meets Neural Models for Photovoltaic Power Forecasting",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2602.15782v1",
+      "arxiv_id": "2602.15782v1",
+      "published": "2026-02-17T18:14:15Z",
+      "updated": "2026-02-17T18:14:15Z",
+      "authors": [
+        "Ines Montoya-Espinagosa",
+        "Antonio Agudo"
+      ],
+      "categories": [
+        "cs.CV"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 21
+      }
+    },
+    "arxiv_2010.02275": {
+      "title": "Short-term prediction of photovoltaic power generation using Gaussian process regression",
+      "year": 2020,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecasts",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2010.02275v1",
+      "arxiv_id": "2010.02275v1",
+      "published": "2020-10-05T18:35:25Z",
+      "updated": "2020-10-05T18:35:25Z",
+      "authors": [
+        "Yahya Al Lawati",
+        "Jack Kelly",
+        "Dan Stowell"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 22
+      }
+    },
+    "arxiv_1706.06878": {
+      "title": "An Unsupervised Method for Estimating the Global Horizontal Irradiance from Photovoltaic Power Measurements",
+      "year": 2017,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1706.06878v3",
+      "arxiv_id": "1706.06878v3",
+      "published": "2017-06-21T13:06:57Z",
+      "updated": "2018-02-22T12:47:37Z",
+      "authors": [
+        "Lorenzo Nespoli",
+        "Vasco Medici"
+      ],
+      "categories": [
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": "Solar Energy Volume 158, December 2017, Pages 701-710",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 23
+      }
+    },
+    "arxiv_1807.05872": {
+      "title": "Solar Irradiance Forecasting Using Triple Exponential Smoothing",
+      "year": 2018,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ],
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1807.05872v1",
+      "arxiv_id": "1807.05872v1",
+      "published": "2018-07-16T14:01:01Z",
+      "updated": "2018-07-16T14:01:01Z",
+      "authors": [
+        "Soumyabrata Dev",
+        "Tarek AlSkaif",
+        "Murhaf Hossari",
+        "Radu Godina",
+        "Atse Louwen",
+        "Wilfried van Sark"
+      ],
+      "categories": [
+        "stat.AP",
+        "physics.ao-ph"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 24
+      }
+    },
+    "arxiv_1705.04132": {
+      "title": "Photovoltaic Model-Based Solar Irradiance Estimators: Performance Comparison and Application to Maximum Power Forecasting",
+      "year": 2017,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ],
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1705.04132v1",
+      "arxiv_id": "1705.04132v1",
+      "published": "2017-04-18T09:47:53Z",
+      "updated": "2017-04-18T09:47:53Z",
+      "authors": [
+        "Enrica Scolari",
+        "Fabrizio Sossan",
+        "Mario Paolone"
+      ],
+      "categories": [
+        "eess.SY"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 25
+      }
+    },
+    "arxiv_2310.13791": {
+      "title": "Comparative Analysis of Machine Learning Algorithms for Solar Irradiance Forecasting in Smart Grids",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ],
+        "deep_learning_tuning": [
+          {
+            "term": "neural networks",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter tuning",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2310.13791v1",
+      "arxiv_id": "2310.13791v1",
+      "published": "2023-10-20T19:52:37Z",
+      "updated": "2023-10-20T19:52:37Z",
+      "authors": [
+        "Saman Soleymani",
+        "Shima Mohammadzadeh"
+      ],
+      "categories": [
+        "cs.LG",
+        "eess.SY"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 26
+      }
+    },
+    "arxiv_2206.10795": {
+      "title": "Multi-Resolution, Multi-Horizon Distributed Solar PV Power Forecasting with Forecast Combinations",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "forecast",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2206.10795v1",
+      "arxiv_id": "2206.10795v1",
+      "published": "2022-06-22T01:27:04Z",
+      "updated": "2022-06-22T01:27:04Z",
+      "authors": [
+        "Maneesha Perera",
+        "Julian De Hoog",
+        "Kasun Bandara",
+        "Saman Halgamuge"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": "10.1016/j.eswa.2022.117690",
+      "journal_ref": "Expert Systems with Applications 205 (2022)",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 27
+      }
+    },
+    "arxiv_2603.04132": {
+      "title": "Two-Stage Photovoltaic Forecasting: Separating Weather Prediction from Plant-Characteristics",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "title"
+          },
+          {
+            "term": "forecast",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2603.04132v1",
+      "arxiv_id": "2603.04132v1",
+      "published": "2026-03-04T14:45:58Z",
+      "updated": "2026-03-04T14:45:58Z",
+      "authors": [
+        "Philipp Danner",
+        "Hermann de Meer"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 28
+      }
+    },
+    "arxiv_2512.03114": {
+      "title": "Temporal Graph Neural Networks for Early Anomaly Detection and Performance Prediction via PV System Monitoring Data",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "photovoltaic",
+            "field": "abstract"
+          },
+          {
+            "term": "prediction",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2512.03114v1",
+      "arxiv_id": "2512.03114v1",
+      "published": "2025-12-02T10:16:14Z",
+      "updated": "2025-12-02T10:16:14Z",
+      "authors": [
+        "Srijani Mukherjee",
+        "Laurent Vuillon",
+        "Liliane Bou Nassif",
+        "Stéphanie Giroux-Julien",
+        "Hervé Pabiou",
+        "Denys Dutykh",
+        "Ionnasis Tsanakas"
+      ],
+      "categories": [
+        "cs.LG",
+        "physics.data-an"
+      ],
+      "doi": null,
+      "journal_ref": "42nd European Photovoltaic Solar Energy Conference and Exhibition (EU-PVSEC), WIP Renewable Energies, Sep 2025, Munich, Germany",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 29
+      }
+    },
+    "arxiv_2209.00792": {
+      "title": "A Bayesian Approach to Probabilistic Solar Irradiance Forecasting",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "photovoltaic": [
+          {
+            "term": "PV generation",
+            "field": "abstract"
+          },
+          {
+            "term": "forecasting",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2209.00792v1",
+      "arxiv_id": "2209.00792v1",
+      "published": "2022-09-02T02:46:56Z",
+      "updated": "2022-09-02T02:46:56Z",
+      "authors": [
+        "Kwasi Opoku",
+        "Svetlana Lucemo",
+        "Qun Zhou Sun",
+        "Aleksandar Dimitrovski"
+      ],
+      "categories": [
+        "stat.AP",
+        "eess.SY"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "photovoltaic": 30
+      }
+    },
+    "arxiv_2305.17473": {
+      "title": "A Comprehensive Overview and Comparative Analysis on Deep Learning Models: CNN, RNN, LSTM, GRU",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "title"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2305.17473v4",
+      "arxiv_id": "2305.17473v4",
+      "published": "2023-05-27T13:23:21Z",
+      "updated": "2025-03-17T10:18:52Z",
+      "authors": [
+        "Farhad Mortezapour Shiri",
+        "Thinagaran Perumal",
+        "Norwati Mustapha",
+        "Raihani Mohamed"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI"
+      ],
+      "doi": "10.32604/jai.2024.054314",
+      "journal_ref": "Journal on Artificial Intelligence 2024 Vol. 6 Issue 1 Pages 301-360",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 1
+      }
+    },
+    "arxiv_1807.06906": {
+      "title": "Towards Automated Deep Learning: Efficient Joint Neural Architecture and Hyperparameter Search",
+      "year": 2018,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "title"
+          },
+          {
+            "term": "hyperparameter search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1807.06906v1",
+      "arxiv_id": "1807.06906v1",
+      "published": "2018-07-18T13:11:08Z",
+      "updated": "2018-07-18T13:11:08Z",
+      "authors": [
+        "Arber Zela",
+        "Aaron Klein",
+        "Stefan Falkner",
+        "Frank Hutter"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.CV",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": "ICML 2018 AutoML Workshop",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 2
+      }
+    },
+    "arxiv_1801.01596": {
+      "title": "Combination of Hyperband and Bayesian Optimization for Hyperparameter Optimization in Deep Learning",
+      "year": 2018,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "title"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1801.01596v1",
+      "arxiv_id": "1801.01596v1",
+      "published": "2018-01-05T01:00:03Z",
+      "updated": "2018-01-05T01:00:03Z",
+      "authors": [
+        "Jiazhuo Wang",
+        "Jason Xu",
+        "Xuejun Wang"
+      ],
+      "categories": [
+        "cs.CV",
+        "cs.AI",
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 3
+      }
+    },
+    "arxiv_1905.06159": {
+      "title": "Deep Neural Architecture Search with Deep Graph Bayesian Optimization",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "title"
+          },
+          {
+            "term": "Bayesian optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1905.06159v1",
+      "arxiv_id": "1905.06159v1",
+      "published": "2019-05-14T17:13:04Z",
+      "updated": "2019-05-14T17:13:04Z",
+      "authors": [
+        "Lizheng Ma",
+        "Jiaxu Cui",
+        "Bo Yang"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 4
+      }
+    },
+    "arxiv_2512.24793": {
+      "title": "Self-Supervised Neural Architecture Search for Multimodal Deep Neural Networks",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "title"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2512.24793v1",
+      "arxiv_id": "2512.24793v1",
+      "published": "2025-12-31T11:30:28Z",
+      "updated": "2025-12-31T11:30:28Z",
+      "authors": [
+        "Shota Suzuki",
+        "Satoshi Ono"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.NE"
+      ],
+      "doi": "10.1587/transinf.2024EDL8018",
+      "journal_ref": "IEICE Transactions on Information and Systems, Vol.E108.D, No. 6, pp. 640-643, 2025",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 5
+      }
+    },
+    "arxiv_2306.00288": {
+      "title": "Training-free Neural Architecture Search for RNNs and Transformers",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "neural network",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2306.00288v1",
+      "arxiv_id": "2306.00288v1",
+      "published": "2023-06-01T02:06:13Z",
+      "updated": "2023-06-01T02:06:13Z",
+      "authors": [
+        "Aaron Serianni",
+        "Jugal Kalita"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.CL"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 6
+      }
+    },
+    "arxiv_2403.14695": {
+      "title": "Chain-structured neural architecture search for financial time series forecasting",
+      "year": 2024,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "title"
+          }
+        ],
+        "deep_learning_tuning": [
+          {
+            "term": "neural networks",
+            "field": "abstract"
+          },
+          {
+            "term": "Bayesian optimization",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2403.14695v2",
+      "arxiv_id": "2403.14695v2",
+      "published": "2024-03-15T15:05:59Z",
+      "updated": "2024-12-04T11:58:41Z",
+      "authors": [
+        "Denis Levchenko",
+        "Efstratios Rappos",
+        "Shabnam Ataee",
+        "Biagio Nigro",
+        "Stephan Robert-Nicoud"
+      ],
+      "categories": [
+        "q-fin.ST",
+        "cs.LG"
+      ],
+      "doi": "10.1007/s41060-024-00690-y",
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 7
+      }
+    },
+    "arxiv_2105.01015": {
+      "title": "Bag of Baselines for Multi-objective Joint Neural Architecture Search and Hyperparameter Optimization",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2105.01015v1",
+      "arxiv_id": "2105.01015v1",
+      "published": "2021-05-03T17:04:56Z",
+      "updated": "2021-05-03T17:04:56Z",
+      "authors": [
+        "Julia Guerrero-Viu",
+        "Sven Hauns",
+        "Sergio Izquierdo",
+        "Guilherme Miotto",
+        "Simon Schrodi",
+        "Andre Biedenkapp",
+        "Thomas Elsken",
+        "Difan Deng",
+        "Marius Lindauer",
+        "Frank Hutter"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 8
+      }
+    },
+    "arxiv_2102.06599": {
+      "title": "Neural Architecture Search as Program Transformation Exploration",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2102.06599v1",
+      "arxiv_id": "2102.06599v1",
+      "published": "2021-02-12T16:11:05Z",
+      "updated": "2021-02-12T16:11:05Z",
+      "authors": [
+        "Jack Turner",
+        "Elliot J. Crowley",
+        "Michael O'Boyle"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.PL"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 9
+      }
+    },
+    "arxiv_2007.04087": {
+      "title": "Hyperparameter Optimization in Neural Networks via Structured Sparse Recovery",
+      "year": 2020,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "neural networks",
+            "field": "title"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2007.04087v1",
+      "arxiv_id": "2007.04087v1",
+      "published": "2020-07-07T00:57:09Z",
+      "updated": "2020-07-07T00:57:09Z",
+      "authors": [
+        "Minsu Cho",
+        "Mohammadreza Soltani",
+        "Chinmay Hegde"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 10
+      }
+    },
+    "arxiv_1907.13359": {
+      "title": "Deep Neural Network Hyperparameter Optimization with Orthogonal Array Tuning",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1907.13359v2",
+      "arxiv_id": "1907.13359v2",
+      "published": "2019-07-31T08:15:49Z",
+      "updated": "2020-02-28T10:09:05Z",
+      "authors": [
+        "Xiang Zhang",
+        "Xiaocong Chen",
+        "Lina Yao",
+        "Chang Ge",
+        "Manqing Dong"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": "Published on ICONIP 2019",
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 11
+      }
+    },
+    "arxiv_2006.03969": {
+      "title": "Conditional Neural Architecture Search",
+      "year": 2020,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2006.03969v1",
+      "arxiv_id": "2006.03969v1",
+      "published": "2020-06-06T20:39:33Z",
+      "updated": "2020-06-06T20:39:33Z",
+      "authors": [
+        "Sheng-Chun Kao",
+        "Arun Ramamurthy",
+        "Reed Williams",
+        "Tushar Krishna"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 12
+      }
+    },
+    "arxiv_2009.02078": {
+      "title": "HyperTendril: Visual Analytics for User-Driven Hyperparameter Optimization of Deep Neural Networks",
+      "year": 2020,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "title"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2009.02078v2",
+      "arxiv_id": "2009.02078v2",
+      "published": "2020-09-04T09:11:08Z",
+      "updated": "2020-09-18T08:29:56Z",
+      "authors": [
+        "Heungseok Park",
+        "Yoonsoo Nam",
+        "Ji-Hoon Kim",
+        "Jaegul Choo"
+      ],
+      "categories": [
+        "cs.HC",
+        "cs.LG"
+      ],
+      "doi": "10.1109/TVCG.2020.3030380",
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 13
+      }
+    },
+    "arxiv_2006.02105": {
+      "title": "Automatic Setting of DNN Hyper-Parameters by Mixing Bayesian Optimization and Tuning Rules",
+      "year": 2020,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "hyper parameter search",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2006.02105v1",
+      "arxiv_id": "2006.02105v1",
+      "published": "2020-06-03T08:53:48Z",
+      "updated": "2020-06-03T08:53:48Z",
+      "authors": [
+        "Michele Fraccaroli",
+        "Evelina Lamma",
+        "Fabrizio Riguzzi"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.CV",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 14
+      }
+    },
+    "arxiv_1811.02319": {
+      "title": "Fast Hyperparameter Optimization of Deep Neural Networks via Ensembling Multiple Surrogates",
+      "year": 2018,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "title"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1811.02319v3",
+      "arxiv_id": "1811.02319v3",
+      "published": "2018-11-06T12:29:02Z",
+      "updated": "2021-07-21T09:04:03Z",
+      "authors": [
+        "Yang Li",
+        "Jiawei Jiang",
+        "Yingxia Shao",
+        "Bin Cui"
+      ],
+      "categories": [
+        "cs.LG",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 15
+      }
+    },
+    "arxiv_2106.07211": {
+      "title": "Differentiable Neural Architecture Search with Morphism-based Transformable Backbone Architectures",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "time_series": [
+          {
+            "term": "time series",
+            "field": "abstract"
+          }
+        ],
+        "deep_learning_tuning": [
+          {
+            "term": "neural networks",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2106.07211v1",
+      "arxiv_id": "2106.07211v1",
+      "published": "2021-06-14T07:56:33Z",
+      "updated": "2021-06-14T07:56:33Z",
+      "authors": [
+        "Renlong Jie",
+        "Junbin Gao"
+      ],
+      "categories": [
+        "cs.AI"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 16
+      }
+    },
+    "arxiv_2505.01314": {
+      "title": "A Transformer-based Neural Architecture Search Method",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "neural network",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2505.01314v1",
+      "arxiv_id": "2505.01314v1",
+      "published": "2025-05-02T14:40:16Z",
+      "updated": "2025-05-02T14:40:16Z",
+      "authors": [
+        "Shang Wang",
+        "Huanrong Tang",
+        "Jianquan Ouyang"
+      ],
+      "categories": [
+        "cs.CL",
+        "cs.AI",
+        "cs.LG",
+        "cs.NE"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 17
+      }
+    },
+    "arxiv_1911.07831": {
+      "title": "Periodic Spectral Ergodicity: A Complexity Measure for Deep Neural Networks and Neural Architecture Search",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "title"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1911.07831v4",
+      "arxiv_id": "1911.07831v4",
+      "published": "2019-11-10T03:10:27Z",
+      "updated": "2020-04-30T03:32:07Z",
+      "authors": [
+        "Mehmet Süzen",
+        "J. J. Cerdà",
+        "Cornelius Weber"
+      ],
+      "categories": [
+        "cs.LG",
+        "cond-mat.dis-nn",
+        "cond-mat.stat-mech",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 18
+      }
+    },
+    "arxiv_2511.09190": {
+      "title": "Iterated Population Based Training with Task-Agnostic Restarts",
+      "year": 2025,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "neural networks",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2511.09190v2",
+      "arxiv_id": "2511.09190v2",
+      "published": "2025-11-12T10:37:34Z",
+      "updated": "2026-05-29T18:10:46Z",
+      "authors": [
+        "Alexander Chebykin",
+        "Tanja Alderliesten",
+        "Peter A. N. Bosman"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.NE"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 19
+      }
+    },
+    "arxiv_2404.08002": {
+      "title": "ApproxDARTS: Differentiable Neural Architecture Search with Approximate Multipliers",
+      "year": 2024,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2404.08002v1",
+      "arxiv_id": "2404.08002v1",
+      "published": "2024-04-08T09:54:57Z",
+      "updated": "2024-04-08T09:54:57Z",
+      "authors": [
+        "Michal Pinos",
+        "Lukas Sekanina",
+        "Vojtech Mrazek"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": "10.1109/IJCNN60899.2024.10650823",
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 20
+      }
+    },
+    "arxiv_2610.40001": {
+      "title": "Enhancing Atrial Fibrillation Detection Through Hyperparameter Optimization",
+      "year": 2026,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2610.40001v1",
+      "arxiv_id": "2610.40001v1",
+      "published": "2026-10-29T13:19:49Z",
+      "updated": "2026-10-29T13:19:49Z",
+      "authors": [
+        "Sara Gjorgjieva",
+        "Ilinka Ivanoska",
+        "Marjan Gusev"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 21
+      }
+    },
+    "arxiv_2210.01795": {
+      "title": "BayesFT: Bayesian Optimization for Fault Tolerant Neural Network Architecture",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "Bayesian optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2210.01795v1",
+      "arxiv_id": "2210.01795v1",
+      "published": "2022-09-30T20:13:05Z",
+      "updated": "2022-09-30T20:13:05Z",
+      "authors": [
+        "Nanyang Ye",
+        "Jingbiao Mei",
+        "Zhicheng Fang",
+        "Yuwen Zhang",
+        "Ziqing Zhang",
+        "Huaying Wu",
+        "Xiaoyao Liang"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI"
+      ],
+      "doi": "10.1109/DAC18074.2021.9586115",
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 22
+      }
+    },
+    "arxiv_2307.15621": {
+      "title": "Shrink-Perturb Improves Architecture Mixing during Population Based Training for Neural Architecture Search",
+      "year": 2023,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "neural networks",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2307.15621v1",
+      "arxiv_id": "2307.15621v1",
+      "published": "2023-07-28T15:29:52Z",
+      "updated": "2023-07-28T15:29:52Z",
+      "authors": [
+        "Alexander Chebykin",
+        "Arkadiy Dushatskiy",
+        "Tanja Alderliesten",
+        "Peter A. N. Bosman"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 23
+      }
+    },
+    "arxiv_2203.08212": {
+      "title": "AUTOMATA: Gradient Based Data Subset Selection for Compute-Efficient Hyper-parameter Tuning",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "abstract"
+          },
+          {
+            "term": "hyper parameter optimization",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2203.08212v1",
+      "arxiv_id": "2203.08212v1",
+      "published": "2022-03-15T19:25:01Z",
+      "updated": "2022-03-15T19:25:01Z",
+      "authors": [
+        "Krishnateja Killamsetty",
+        "Guttu Sai Abhishek",
+        "Aakriti",
+        "Alexandre V. Evfimievski",
+        "Lucian Popa",
+        "Ganesh Ramakrishnan",
+        "Rishabh Iyer"
+      ],
+      "categories": [
+        "cs.LG"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 24
+      }
+    },
+    "arxiv_1912.09254": {
+      "title": "CNN-LSTM models for Multi-Speaker Source Separation using Bayesian Hyper Parameter Optimization",
+      "year": 2019,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "hyper parameter optimization",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1912.09254v1",
+      "arxiv_id": "1912.09254v1",
+      "published": "2019-12-19T15:04:34Z",
+      "updated": "2019-12-19T15:04:34Z",
+      "authors": [
+        "Jeroen Zegers",
+        "Hugo Van hamme"
+      ],
+      "categories": [
+        "cs.LG",
+        "eess.AS",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 25
+      }
+    },
+    "arxiv_2406.02604": {
+      "title": "Gated recurrent neural network with TPE Bayesian optimization for enhancing stock index prediction accuracy",
+      "year": 2024,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep learning",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter optimization",
+            "field": "abstract"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2406.02604v1",
+      "arxiv_id": "2406.02604v1",
+      "published": "2024-06-02T06:39:01Z",
+      "updated": "2024-06-02T06:39:01Z",
+      "authors": [
+        "Bivas Dinda"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.NE",
+        "q-fin.CP"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 26
+      }
+    },
+    "arxiv_2111.11406": {
+      "title": "Anomaly-resistant Graph Neural Networks via Neural Architecture Search",
+      "year": 2021,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "neural network",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2111.11406v3",
+      "arxiv_id": "2111.11406v3",
+      "published": "2021-11-22T18:30:59Z",
+      "updated": "2021-12-19T04:48:23Z",
+      "authors": [
+        "M. Park"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 27
+      }
+    },
+    "arxiv_1805.07440": {
+      "title": "Neural Architecture Search using Deep Neural Networks and Monte Carlo Tree Search",
+      "year": 2018,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "title"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/1805.07440v5",
+      "arxiv_id": "1805.07440v5",
+      "published": "2018-05-18T20:57:41Z",
+      "updated": "2019-11-21T17:45:31Z",
+      "authors": [
+        "Linnan Wang",
+        "Yiyang Zhao",
+        "Yuu Jinnai",
+        "Yuandong Tian",
+        "Rodrigo Fonseca"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.CV",
+        "cs.DC",
+        "stat.ML"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 28
+      }
+    },
+    "arxiv_2209.12499": {
+      "title": "Improving Multi-fidelity Optimization with a Recurring Learning Rate for Hyperparameter Tuning",
+      "year": 2022,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "neural networks",
+            "field": "abstract"
+          },
+          {
+            "term": "hyperparameter tuning",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2209.12499v1",
+      "arxiv_id": "2209.12499v1",
+      "published": "2022-09-26T08:16:31Z",
+      "updated": "2022-09-26T08:16:31Z",
+      "authors": [
+        "HyunJae Lee",
+        "Gihyeon Lee",
+        "Junhwan Kim",
+        "Sungjun Cho",
+        "Dohyun Kim",
+        "Donggeun Yoo"
+      ],
+      "categories": [
+        "cs.CV",
+        "cs.LG",
+        "math.OC"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 29
+      }
+    },
+    "arxiv_2002.06352": {
+      "title": "Federated Neural Architecture Search",
+      "year": 2020,
+      "status": "candidate",
+      "domains": {
+        "deep_learning_tuning": [
+          {
+            "term": "deep neural",
+            "field": "abstract"
+          },
+          {
+            "term": "neural architecture search",
+            "field": "title"
+          }
+        ]
+      },
+      "cited_by_count": null,
+      "source_url": "https://arxiv.org/abs/2002.06352v5",
+      "arxiv_id": "2002.06352v5",
+      "published": "2020-02-15T10:01:05Z",
+      "updated": "2022-07-06T09:46:17Z",
+      "authors": [
+        "Jinliang Yuan",
+        "Mengwei Xu",
+        "Yuxin Zhao",
+        "Kaigui Bian",
+        "Gang Huang",
+        "Xuanzhe Liu",
+        "Shangguang Wang"
+      ],
+      "categories": [
+        "cs.LG",
+        "cs.DC"
+      ],
+      "doi": null,
+      "journal_ref": null,
+      "withdrawal_notice": false,
+      "retrieved_by": {
+        "deep_learning_tuning": 30
+      }
+    }
+  },
+  "per_domain": 30,
+  "fetched": {
+    "time_series": 30,
+    "photovoltaic": 30,
+    "deep_learning_tuning": 30
+  },
+  "retrieved_at": "2026-12-28T08:32:11+00:00"
+}

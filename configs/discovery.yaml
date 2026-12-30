@@ -1,0 +1,26 @@
+# 不同领域取并集。同一领域的每行都要命中，每行的词组任选一个。
+# 检索范围为标题与摘要。新增领域可直接在 domains 下增加同级条目。
+domains:
+  time_series:
+    - [time series, timeseries, long term series forecasting, sequence forecasting,
+       multi step forecasting, multi step prediction, multi horizon forecasting,
+       forecast model averaging, 时间序列, 时序分析, 时序建模, 时序预测, 多步预测, 多时域预测]
+
+  photovoltaic:
+    - [photovoltaic, photovoltaics, PV power, PV output, PV generation, PV forecasting, PV forecasts,
+       PV forecast, PV plant, PV plants, PV system, PV systems,
+       solar PV, solar power, solar energy, solar irradiance, solar radiation,
+       solar forecasting, solar ramp, 光伏, 太阳能发电, 太阳辐照, 太阳辐射]
+    - [forecast, forecasting, forecasts, prediction, predictions, nowcasting,
+       predict, predicting, ramp events, 预测, 预报, 爬坡]
+
+  deep_learning_tuning:
+    - [deep learning, deep neural, neural network, neural networks, neural architecture,
+       deep model, deep models, transformer, transformers, LSTM, GRU, CNN, RNN, DNN,
+       深度学习, 深度模型, 神经网络, 神经架构]
+    - [hyperparameter optimization, hyperparameter optimisation, hyperparameter tuning, hyperparameter selection,
+       hyperparameter search, hyper parameter optimization, hyper parameter tuning,
+       hyper parameter search, tuning hyperparameters, tune hyperparameters, Bayesian optimization, HPO,
+       Hyperband, successive halving, neural architecture search, learning rate schedule,
+       learning rate tuning, learning rate scheduling, population based training, 调参, 超参数优化, 超参优化,
+       超参数搜索, 超参搜索, 超参数调优, 超参调优, 贝叶斯优化, 学习率调度, 神经架构搜索]

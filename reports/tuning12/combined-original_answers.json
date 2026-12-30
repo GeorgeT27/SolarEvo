@@ -1,0 +1,53 @@
+{
+  "cases": 11,
+  "hit_at_1": 9,
+  "hit_at_2": 11,
+  "accepted_slots": 13,
+  "total_slots": 22,
+  "top2": {
+    "mean_bias": [
+      "pv_post",
+      "solar_emos"
+    ],
+    "steady_sky_level": [
+      "autopv",
+      "arxiv_2107.13875"
+    ],
+    "ramp_amplitude": [
+      "dilate",
+      "arxiv_2111.08809"
+    ],
+    "ramp_late": [
+      "timexer",
+      "arxiv_2107.13875"
+    ],
+    "peak_bias": [
+      "pv_post",
+      "arxiv_2207.00913"
+    ],
+    "day_two_decay": [
+      "arxiv_2310.20218",
+      "solar_emos"
+    ],
+    "daily_residual": [
+      "autoformer",
+      "arxiv_2310.20218"
+    ],
+    "worse_than_hint": [
+      "autopv",
+      "issued_profile_residual"
+    ],
+    "unused_input": [
+      "timexer",
+      "arxiv_2111.08809"
+    ],
+    "overfitting": [
+      "arxiv_1907.13359",
+      "patchtst"
+    ],
+    "regime_conflict": [
+      "weather_ensemble",
+      "arxiv_1904.08064"
+    ]
+  }
+}

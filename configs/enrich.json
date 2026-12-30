@@ -1,0 +1,17 @@
+{
+  "max_tags": 2,
+  "min_score": 2,
+  "extra_terms": {
+    "mean_bias": ["系统误差", "均值偏移"],
+    "steady_sky_level": ["晴空指数", "容量归一化"],
+    "ramp_amplitude": ["振幅失真", "形状损失", "功率增量"],
+    "ramp_late": ["时移", "相位偏移", "时间对齐"],
+    "peak_bias": ["限幅", "分位数损失"],
+    "day_two_decay": ["第二天", "次日", "预报时效"],
+    "daily_residual": ["日内循环", "时刻编码"],
+    "worse_than_hint": ["预测组合", "提示融合"],
+    "unused_input": ["特征掩码", "变量选择"],
+    "overfitting": ["早停", "权重衰减"],
+    "regime_conflict": ["天气分型", "条件路由"]
+  }
+}

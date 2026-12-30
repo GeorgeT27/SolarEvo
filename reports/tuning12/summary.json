@@ -1,0 +1,36 @@
+{
+  "topics_hit_at_2": 6,
+  "topics": 6,
+  "unjudged_with_results": 3,
+  "symptoms": {
+    "default": {
+      "cases": 7,
+      "hit_at_1": 7,
+      "hit_at_2": 7
+    },
+    "without_tags": {
+      "cases": 7,
+      "hit_at_1": 4,
+      "hit_at_2": 6
+    }
+  },
+  "combined_hit_at_2_of_11": 11,
+  "package": {
+    "release_id": "v0.2.0-tuning12-rc1",
+    "files": 11,
+    "papers": 12,
+    "zip_sha256": "2d16fa564e3d112368b042c1a9d34f389d06dd3f89037bf9dd8f9baaac0dc593"
+  },
+  "metadata": {
+    "papers": 12,
+    "sources": 12,
+    "reviews": 12,
+    "snippets": 0,
+    "tested_snippets": 0
+  },
+  "pending": 12,
+  "roundtrip_unchanged": 12,
+  "pdf_replay": true,
+  "database_sha256": "3d904eac980e0e23cbdd72e158288d87942848d7273ff05a08814c3dda573987",
+  "training": "not_run"
+}

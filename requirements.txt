@@ -1,0 +1,4 @@
+# SolarEvo 源码由同级仓库或 SOLAREVO_ROOT 提供，见 README.md。
+numpy>=1.26,<3
+PyYAML>=6,<7
+pypdf>=5,<7

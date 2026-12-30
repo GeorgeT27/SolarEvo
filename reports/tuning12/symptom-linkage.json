@@ -1,0 +1,292 @@
+{
+  "scope": "调参专题候选库。固定已整理的论文正文、摘要、引文、预标用例和查询规则。用规则草稿、整理后标签或空列表替换症状和区域，分别重建临时索引。每个症状从空历史单独检索，关闭收益反馈和向量。",
+  "cases": "evaluation/tuning12.json",
+  "evidence": [
+    {
+      "paper_id": "arxiv_1907.13359",
+      "rule_matches": [
+        {
+          "symptom": "overfitting",
+          "score": 2,
+          "matches": [
+            {
+              "term": "regularization",
+              "field": "method_text",
+              "weight": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "paper_id": "arxiv_2111.08809",
+      "rule_matches": [
+        {
+          "symptom": "day_two_decay",
+          "score": 4,
+          "matches": [
+            {
+              "term": "numerical weather prediction",
+              "field": "abstract",
+              "weight": 2
+            },
+            {
+              "term": "nwp",
+              "field": "method_text",
+              "weight": 2
+            }
+          ]
+        },
+        {
+          "symptom": "mean_bias",
+          "score": 2,
+          "matches": [
+            {
+              "term": "offset",
+              "field": "method_text",
+              "weight": 2
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "comparisons": {
+    "default": {
+      "cases": 7,
+      "hit_at_1": 7,
+      "hit_at_2": 7,
+      "accepted_slots": 11,
+      "total_slots": 14,
+      "top2": {
+        "ramp_amplitude": [
+          "arxiv_2111.08809",
+          "arxiv_2207.00913"
+        ],
+        "ramp_late": [
+          "arxiv_2107.13875",
+          "arxiv_2111.08809"
+        ],
+        "day_two_decay": [
+          "arxiv_2310.20218",
+          "arxiv_2111.08809"
+        ],
+        "worse_than_hint": [
+          "arxiv_1904.08064",
+          "arxiv_2308.05566"
+        ],
+        "unused_input": [
+          "arxiv_2111.08809",
+          "arxiv_2308.05566"
+        ],
+        "overfitting": [
+          "arxiv_1907.13359",
+          "arxiv_2009.02078"
+        ],
+        "regime_conflict": [
+          "arxiv_1904.08064",
+          "arxiv_2111.08809"
+        ]
+      }
+    },
+    "without_tags": {
+      "cases": 7,
+      "hit_at_1": 4,
+      "hit_at_2": 6,
+      "accepted_slots": 7,
+      "total_slots": 14,
+      "top2": {
+        "ramp_amplitude": [
+          "arxiv_2111.08809",
+          "arxiv_2207.00913"
+        ],
+        "ramp_late": [
+          "arxiv_2111.08809",
+          "arxiv_2107.13875"
+        ],
+        "day_two_decay": [
+          "arxiv_2310.20218",
+          "arxiv_2111.08809"
+        ],
+        "worse_than_hint": [
+          "arxiv_1805.07440",
+          "arxiv_2308.05566"
+        ],
+        "unused_input": [
+          "arxiv_2308.05566",
+          "arxiv_2111.08809"
+        ],
+        "overfitting": [
+          "arxiv_2009.02078",
+          "arxiv_2207.00913"
+        ],
+        "regime_conflict": []
+      }
+    },
+    "rule_tags": {
+      "cases": 7,
+      "hit_at_1": 1,
+      "hit_at_2": 4,
+      "accepted_slots": 4,
+      "total_slots": 14,
+      "top2": {
+        "ramp_amplitude": [
+          "arxiv_2207.00913",
+          "arxiv_2111.08809"
+        ],
+        "ramp_late": [
+          "arxiv_2308.05566",
+          "arxiv_2111.08809"
+        ],
+        "day_two_decay": [
+          "arxiv_2107.13875",
+          "arxiv_2111.08809"
+        ],
+        "worse_than_hint": [
+          "arxiv_2105.01015",
+          "arxiv_2308.05566"
+        ],
+        "unused_input": [
+          "arxiv_2111.08809",
+          "arxiv_2308.05566"
+        ],
+        "overfitting": [
+          "arxiv_1904.08064",
+          "arxiv_2107.13875"
+        ],
+        "regime_conflict": []
+      }
+    },
+    "only_symptoms": {
+      "cases": 7,
+      "hit_at_1": 7,
+      "hit_at_2": 7,
+      "accepted_slots": 11,
+      "total_slots": 14,
+      "top2": {
+        "ramp_amplitude": [
+          "arxiv_2111.08809",
+          "arxiv_2207.00913"
+        ],
+        "ramp_late": [
+          "arxiv_2107.13875",
+          "arxiv_2111.08809"
+        ],
+        "day_two_decay": [
+          "arxiv_2310.20218",
+          "arxiv_2111.08809"
+        ],
+        "worse_than_hint": [
+          "arxiv_1904.08064",
+          "arxiv_2308.05566"
+        ],
+        "unused_input": [
+          "arxiv_2111.08809",
+          "arxiv_2308.05566"
+        ],
+        "overfitting": [
+          "arxiv_1907.13359",
+          "arxiv_2009.02078"
+        ],
+        "regime_conflict": [
+          "arxiv_1904.08064",
+          "arxiv_2111.08809"
+        ]
+      }
+    },
+    "only_regions": {
+      "cases": 7,
+      "hit_at_1": 5,
+      "hit_at_2": 6,
+      "accepted_slots": 8,
+      "total_slots": 14,
+      "top2": {
+        "ramp_amplitude": [
+          "arxiv_2111.08809",
+          "arxiv_2207.00913"
+        ],
+        "ramp_late": [
+          "arxiv_2111.08809",
+          "arxiv_2107.13875"
+        ],
+        "day_two_decay": [
+          "arxiv_2310.20218",
+          "arxiv_2111.08809"
+        ],
+        "worse_than_hint": [
+          "arxiv_1805.07440",
+          "arxiv_2308.05566"
+        ],
+        "unused_input": [
+          "arxiv_2111.08809",
+          "arxiv_2308.05566"
+        ],
+        "overfitting": [
+          "arxiv_2009.02078",
+          "arxiv_1807.06906"
+        ],
+        "regime_conflict": []
+      }
+    }
+  },
+  "orthogonal_query": [
+    {
+      "terms": [
+        "overfitting",
+        "regularization",
+        "generalization",
+        "过拟合",
+        "正则",
+        "overfitting"
+      ],
+      "orthogonal_rank": 2,
+      "matched": [
+        "overfitting",
+        "regularization",
+        "正则"
+      ]
+    },
+    {
+      "terms": [
+        "dropout",
+        "weight decay",
+        "early stopping",
+        "stochastic depth",
+        "overfitting"
+      ],
+      "orthogonal_rank": 3,
+      "matched": [
+        "overfitting"
+      ]
+    },
+    {
+      "terms": [
+        "data augmentation",
+        "mixup",
+        "noise injection",
+        "增强",
+        "overfitting"
+      ],
+      "orthogonal_rank": 1,
+      "matched": [
+        "overfitting"
+      ]
+    }
+  ],
+  "solarevo_revision": "50e98d1",
+  "source_records": "data/tuning12/papers/papers.jsonl",
+  "rules": {
+    "parsed_draft_tags": "reports/tuning12/extraction.json / draft_symptoms",
+    "terms": "solarevo/paper_rag/queries.py / SYMPTOM_QUERIES + configs/enrich.json",
+    "areas": "solarevo/autoresearch/regions.py / SYMPTOM_REGIONS, ordered union of areas for the draft symptoms"
+  },
+  "conditions": {
+    "default": "编写记录中的症状与区域",
+    "without_tags": "症状和区域均置空",
+    "rule_tags": "仅将症状和区域替换为原始解析稿上的规则结果",
+    "only_symptoms": "保留编写记录中的症状，区域置空",
+    "only_regions": "保留编写记录中的区域，症状置空"
+  },
+  "assessment": "调用 top_two 后以 evaluation/tuning12.json 的 symptoms 为参考集，检查首篇、前两篇中有无任一可接受答案。预标用例不是独立盲评。",
+  "orthogonal_query_note": "同一维护版本，无收益反馈。按默认 rule_queries 依次用 PaperKB.search 获取前 15 个候选；orthogonal_rank 是第一跳各组内 arxiv_1907.13359 的名次。matched 列出逐词搜索可命中的查询词，不指明其所在字段。"
+}

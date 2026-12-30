@@ -1,0 +1,109 @@
+{
+  "arxiv_1807.06906": {
+    "sha256": "01a2afff29101ae7afcfca94cb3a44f6a6f5a1ccea534bdf337db268cc0c92f4",
+    "method_chars": 0,
+    "experiments_chars": 8484,
+    "draft_symptoms": [],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2105.01015": {
+    "sha256": "1c9fbd615b888f6b313da328f4f24a29a81bae84d92794506d92aa31ee87ebe0",
+    "method_chars": 12035,
+    "experiments_chars": 7551,
+    "draft_symptoms": [
+      "overfitting",
+      "worse_than_hint"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_1907.13359": {
+    "sha256": "a693d8a536b1c8037a927812d449c192da8c4183a20ecea36ff6f54a09fefb96",
+    "method_chars": 18447,
+    "experiments_chars": 0,
+    "draft_symptoms": [
+      "overfitting"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2009.02078": {
+    "sha256": "8b4e5099320b92e1799b6e541ca6daa7d12718909bceb6603690305826f0acec",
+    "method_chars": 7580,
+    "experiments_chars": 0,
+    "draft_symptoms": [
+      "overfitting"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2203.08212": {
+    "sha256": "bc4366a9011dff2537a8472b5a70da1d696836e99d90e7243adc307f1c5e4f7a",
+    "method_chars": 10777,
+    "experiments_chars": 9631,
+    "draft_symptoms": [
+      "overfitting"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_1805.07440": {
+    "sha256": "07fa3b06d5490cd0c4853eac795c88adbcfe05b6c41e235b891052f2e77d643e",
+    "method_chars": 0,
+    "experiments_chars": 10160,
+    "draft_symptoms": [],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2308.05566": {
+    "sha256": "03cafa720e5e9a442cb88448af07db9738c8f46dfeface7237b266013d1cdd32",
+    "method_chars": 3688,
+    "experiments_chars": 6883,
+    "draft_symptoms": [
+      "daily_residual",
+      "ramp_late"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_1904.08064": {
+    "sha256": "2dc115da1ab40c25335b12ebe1c01c83be9f209eef06b4eaea1cd00fb6b70503",
+    "method_chars": 12450,
+    "experiments_chars": 23037,
+    "draft_symptoms": [
+      "daily_residual",
+      "overfitting"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2310.20218": {
+    "sha256": "5a8c43003f8698fa2f35e099f88d10743f8442ad1198e4f0e84424c787f057c7",
+    "method_chars": 0,
+    "experiments_chars": 210,
+    "draft_symptoms": [],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2111.08809": {
+    "sha256": "d4f76a6a3144611a60baf86adc00d4ab865fd1949449ac000f534709d9a73554",
+    "method_chars": 27376,
+    "experiments_chars": 0,
+    "draft_symptoms": [
+      "day_two_decay",
+      "mean_bias"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2107.13875": {
+    "sha256": "9032b5ceab0025a7c9579db95f443f585fbba9c00fd00125bca87e283b899089",
+    "method_chars": 27107,
+    "experiments_chars": 0,
+    "draft_symptoms": [
+      "day_two_decay",
+      "overfitting"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  },
+  "arxiv_2207.00913": {
+    "sha256": "c76a976e28897bc141a451cdb7be8a4c53ade93096c99d09ab54f43ca4653b6b",
+    "method_chars": 0,
+    "experiments_chars": 0,
+    "draft_symptoms": [
+      "ramp_amplitude"
+    ],
+    "final_text": "editorial_summary_from_pinned_pdf"
+  }
+}
