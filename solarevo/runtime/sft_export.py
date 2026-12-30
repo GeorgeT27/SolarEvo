@@ -34,6 +34,7 @@ _COMPATIBLE_SCHEMA_VERSIONS = {
     "sha256:16523096e60aa063",  # before verify_and_run(mode='l2_hpo', hpo_space)
     "sha256:90d4982236ff6ea9",  # its descriptions named exp_m6 as an example path
     "sha256:946425cbf4c20f30",  # before its descriptions were shortened
+    "sha256:80faae4789aef2d3",  # before the example of hpo_space
 }
 _TREE_SCHEMA_VERSION = "solarevo-tree/1"  # of solarevo.tree.schema, which cannot be imported here
 _EPISODE_KEYS = ("episode_id", "station_id", "split_group", "model", "prompt_version", "best_exp_id", "policy",

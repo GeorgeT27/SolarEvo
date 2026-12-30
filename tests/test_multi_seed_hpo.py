@@ -253,8 +253,11 @@ class TestHpo(Case):
         self.assertEqual(json.loads((self.ws / YAML).read_text())["optimization"]["learning_rate"], 0.0001)
         self.rollback(node.exp_id)
         self.assertEqual(json.loads((self.ws / YAML).read_text())["optimization"]["learning_rate"], 0.002)
-        # A plain L2 run of the same version gives the same score.
-        self.assertAlmostEqual(self.verify("l2").result["delta_gain"], node.delta_gain)
+        # A plain L2 run of the same files gives the same score. The tool refuses to repeat it, so ask the verifier itself.
+        self.refused(self.verify("l2"), "ALREADY_SCORED")
+        passed, details = self.ctx.l2_verifier(self.ws, node)
+        self.assertTrue(passed, details)
+        self.assertAlmostEqual(details["delta_gain"], node.delta_gain)
 
     def test_a_range_is_searched_with_and_without_optuna(self) -> None:
         self.start(confirm_seeds=1, n_trials=3)
@@ -302,7 +305,7 @@ class TestHpo(Case):
         self.assertEqual((self.ctx.used_trials, self.trainings()), (0, 0))
         self.verify("l2")
         self.refused(self.verify("l2_hpo", hpo_space=LR), "HPO_BUDGET_TOO_SMALL")
-        self.verify("l2")
+        self.score(self.FLAT)  # another version takes the last trial
         self.refused(self.verify("l2_hpo", hpo_space=LR), "TRIAL_BUDGET_EXHAUSTED")
         self.ctx.allow_hpo = False
         self.refused(self.verify("l2_hpo", hpo_space=LR), "HPO_DISABLED")

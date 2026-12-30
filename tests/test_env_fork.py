@@ -277,8 +277,9 @@ class TestForkContext(TempCase):
         l2 = mock.Mock(return_value=(True, {"metrics": {}, "delta_gain": 0.5}))
         child = self.parent.fork_to(self.directory("c"), l2_verifier=l2)
         self.assertIs(child.l1_verifier, self.parent.l1_verifier)
-        self.assertTrue(run(child, verify("l2")).ok)
-        self.assertEqual(l2.call_args.args, (child.workspace_root, child.lineage["exp_2"]))
+        for call in (patch("x = 3\n"), verify("l1"), verify("l2")):  # exp_2 has a score already
+            self.assertTrue(run(child, call).ok)
+        self.assertEqual(l2.call_args.args, (child.workspace_root, child.lineage["exp_3"]))
 
     def test_a_diagnosis_callback_of_the_child_fills_only_the_child(self) -> None:
         child = self.parent.fork_to(self.directory("child"))
@@ -288,8 +289,9 @@ class TestForkContext(TempCase):
             return True, {"metrics": {}, "delta_gain": 0.0}
 
         child.l2_verifier = l2
-        self.assertTrue(run(child, verify("l2")).ok)
-        self.assertEqual((sorted(child.diagnoses), sorted(self.parent.diagnoses)), (["exp_0", "exp_2"], ["exp_0"]))
+        for call in (patch("x = 3\n"), verify("l1"), verify("l2")):  # exp_2 has a score already
+            self.assertTrue(run(child, call).ok)
+        self.assertEqual((sorted(child.diagnoses), sorted(self.parent.diagnoses)), (["exp_0", "exp_3"], ["exp_0"]))
 
 
 # -- environment -------------------------------------------------------------------------------------

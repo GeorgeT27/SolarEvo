@@ -84,6 +84,32 @@ class TestOutline(OutlineCase):
         paths = re.findall(r"^- (\S+):", self.outline(), re.MULTILINE)
         self.assertEqual(paths, [BASE + name for name in ("transformer_models.py", "a.py", "b.py", "c.py")])
 
+    def outlined(self) -> List[str]:
+        return [path.removeprefix(BASE) for path in re.findall(r"^- (\S+):", self.outline(max_files=9, max_chars=9000), re.MULTILINE)]
+
+    def test_modules_of_a_thin_entry_file_come_before_small_helpers(self) -> None:
+        """The layout of M8, whose entry file only wraps axial_response.py."""
+        self.add("transformer_models.py", "from .axial_response import Model\n\n\nclass M8Model(Model):\n    pass\n")
+        for name, lines in (("_arrays", 19), ("_parquet", 74), ("axial_response", 383), ("features", 543), ("scoring", 94)):
+            self.add(f"{name}.py", f"def {name}(): pass\n" + "x = 1\n" * (lines - 1))
+        self.assertEqual(self.outlined(), ["transformer_models.py", "axial_response.py", "features.py", "scoring.py", "_parquet.py", "_arrays.py"])
+        shown = re.findall(r"^- (\S+):", self.outline(), re.MULTILINE)  # with the default limit of four files
+        self.assertEqual(shown, [BASE + f"{name}.py" for name in ("transformer_models", "axial_response", "features", "scoring")])
+
+    def test_relative_imports_in_the_order_of_the_entry_file(self) -> None:
+        self.add("transformer_models.py", "import big\nfrom outside import y\nfrom . import d, gone\nfrom .c import f\nfrom ..up import a\n\n\n"
+                                          "def build():\n    from .b import g\n    from .c import h\n")
+        for name in ("a", "b", "c", "d", "up"):
+            self.add(f"{name}.py", f"def {name}(): pass\n")
+        self.add("big.py", "def big(): pass\n" * 50)
+        self.assertEqual(self.outlined(), [f"{name}.py" for name in ("transformer_models", "d", "c", "b", "big", "a", "up")])
+
+    def test_original_order_if_the_entry_file_cannot_be_parsed(self) -> None:
+        self.add("transformer_models.py", BROKEN)
+        self.add("a.py", "def a(): pass\n")
+        self.add("b.py", "def b(): pass\n" * 9)
+        self.assertEqual(self.outlined(), ["a.py", "b.py"])
+
     def test_unusable_files_are_skipped(self) -> None:
         self.add("a.py", BROKEN)
         (self.root / BASE / "b.py").write_bytes(b"def f(): return '\xff'\n")
@@ -202,9 +228,14 @@ class TestSchemas(OutlineCase):
         for action in (patch(), verify("l1"), verify("l2"), finish("exp_1")):
             env.step(act(action))
         record = env.episode_record()
-        old = "sha256:946425cbf4c20f30"
-        self.assertNotEqual(record["tools_schema_version"], old)
-        self.assertEqual(episode_to_sft_samples({**record, "tools_schema_version": old}), episode_to_sft_samples(record))
+        for old in ("sha256:946425cbf4c20f30", "sha256:80faae4789aef2d3"):  # the second is from before the example of hpo_space
+            with self.subTest(old):
+                self.assertNotEqual(record["tools_schema_version"], old)
+                self.assertEqual(episode_to_sft_samples({**record, "tools_schema_version": old}), episode_to_sft_samples(record))
+
+    def test_hpo_space_has_an_example(self) -> None:
+        tool = next(tool["function"] for tool in OPENAI_TOOL_SCHEMAS if tool["function"]["name"] == "verify_and_run")
+        self.assertIn('{"train.lr":[1e-4,3e-4,1e-3]}', tool["parameters"]["properties"]["hpo_space"]["description"])
 
 
 def read(start: int, end: int = 0) -> Dict[str, Any]:

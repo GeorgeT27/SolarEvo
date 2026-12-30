@@ -30,7 +30,7 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "section": {
                         "type": "string",
                         "enum": list(DIAGNOSIS_SECTIONS),
-                        "description": "Default 'summary'. 'worst_cases': the worst ramps; 'compare': against parent and exp_0.",
+                        "description": "Default 'summary'. 'worst_cases': worst ramps; 'compare': against parent and exp_0.",
                     },
                 },
                 "required": ["exp_id"],
@@ -88,11 +88,11 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                     "hypothesis": {
                         "type": "string",
                         "minLength": 10,
-                        "description": "Mechanism that links the diagnosis to this edit.",
+                        "description": "Mechanism linking the diagnosis to this edit.",
                     },
                     "target_block": {
                         "type": "string",
-                        "description": "For 'replace_block': exact existing text, unique in the file.",
+                        "description": "For 'replace_block': exact text, unique in the file.",
                     },
                     "replacement": {
                         "type": "string",
@@ -133,8 +133,8 @@ OPENAI_TOOL_SCHEMAS: List[Dict[str, Any]] = [
                         "minProperties": 1,
                         "maxProperties": MAX_HPO_DIMENSIONS,
                         "description": (
-                            "For 'l2_hpo': name -> choices or range. Names: train.lr, train.weight_decay, train.grad_clip, train.pct_start, "
-                            "or model.<name> for a value the code reads from the config's 'model' section."
+                            "For 'l2_hpo': name -> choices or range, e.g. {\"train.lr\":[1e-4,3e-4,1e-3]}. Names: train.lr, train.weight_decay, "
+                            "train.grad_clip, train.pct_start, or model.<name> for a value read from the config's 'model' section."
                         ),
                         "additionalProperties": {
                             "anyOf": [

@@ -213,6 +213,40 @@ class TestControlledAtomicTools(unittest.TestCase):
         self.assertIn("exp_0", message)
         self.assertTrue(self.finish("exp_0").ok)
 
+    def scored_version(self) -> None:
+        self.reg.dispatch("apply_patch", {"file_path": self.model_rel, "mode": "replace_block", "action_type": "Follow-up",
+                                          "hypothesis": "More dropout reduces overfitting.", "target_block": "0.1", "replacement": "0.3"})
+        for mode in ("l1", "l2"):
+            self.assertTrue(self.reg.dispatch("verify_and_run", {"mode": mode}).ok)
+
+    def test_a_scored_version_is_not_trained_again(self) -> None:
+        self.scored_version()
+        trained = []
+        self.ctx.l2_verifier = lambda ws, node: (trained.append(node.exp_id) or True, {"metrics": {}, "delta_gain": 0.5})
+        for arguments in ({"mode": "l2"}, {"mode": "l2", "exp_id": "exp_1"}):
+            again = self.reg.dispatch("verify_and_run", arguments)
+            self.assertEqual((again.ok, again.error["code"], again.failure_tag), (False, "ALREADY_SCORED", "FORMAT_ERR"))
+            self.assertIn("apply_patch", again.error["message"])
+        self.assertEqual((trained, self.ctx.used_trials, self.ctx.n_l2_runs, self.ctx.lineage["exp_1"].delta_gain), ([], 1, 1, 0.009))
+        self.assertIsNone(self.ctx.lineage["exp_1"].failure_tag)
+        self.assertTrue(self.reg.dispatch("verify_and_run", {"mode": "l2", "exp_id": "exp_0"}).ok)  # it has no score of its own
+        self.assertEqual(trained, ["exp_0"])
+
+    def test_an_exhausted_budget_is_reported_before_an_existing_score(self) -> None:
+        self.scored_version()
+        self.ctx.used_trials = self.ctx.max_trials
+        self.assertEqual(self.reg.dispatch("verify_and_run", {"mode": "l2"}).error["code"], "TRIAL_BUDGET_EXHAUSTED")
+
+    def test_tuning_is_suggested_only_where_it_is_possible(self) -> None:
+        self.scored_version()
+        for allowed, tuner, done, suggested in ((True, object(), False, True), (False, object(), False, False),
+                                                (True, None, False, False), (True, object(), True, False)):
+            with self.subTest(allowed=allowed, tuner=tuner, done=done):
+                self.ctx.allow_hpo, self.ctx.hpo_tuner, self.ctx.lineage["exp_1"].hpo_done = allowed, tuner, done
+                message = self.reg.dispatch("verify_and_run", {"mode": "l2"}).error["message"]
+                self.assertEqual("or verify_and_run(mode='l2_hpo', ...) to tune it" in message, suggested)
+                self.assertEqual("l2_hpo" in message, suggested)
+
     def test_schemas_forbid_additional_properties_and_no_null_keys(self) -> None:
         self.assertEqual(len(self.reg.schemas), 5)
         for item in self.reg.schemas:
