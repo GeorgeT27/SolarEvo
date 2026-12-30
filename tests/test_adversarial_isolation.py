@@ -17,12 +17,17 @@ from pathlib import Path
 from typing import Any, Callable, Generator
 from unittest import mock
 
-from runtime_fixtures import act, finish, rollback, verify
-from stub_agent import CANARY, Action, Outcome, ReactiveAgent, ScriptedAgent, View, model, plant_links, read, write
+from runtime_fixtures import MODEL_REL, act, finish, patch, rollback, verify
+from stub_agent import CANARY, Action, Outcome, ReactiveAgent, ScriptedAgent, View, make_repo, model, plant_links, read, write
 from test_adversarial_paths import SandboxCase
+from test_cli import KEY, CliCase
 from test_verifiers_l1 import MODEL, MODEL_OUTPUT, is_running
 from test_verifiers_l2 import BASELINE, STUB_PIPELINE, model_source, shifted
 
+from solarevo.runtime import SolarEvoEnv
+from solarevo.tools import ToolContext
+from solarevo.tools.context import SnapshotIntegrityError
+from solarevo.tree import TreeSearchConfig, run_tree
 from solarevo.verifiers.l1_contract import ColumnSpec, ContractSpec, make_l1_verifier
 from solarevo.verifiers.l2_proxy_runner import L2ProxyConfig, make_l2_verifier
 
@@ -154,6 +159,155 @@ class TestPlantedFiles(SandboxCase):
                 self.assertEqual(outcome.codes, ["ok", "ok", "AST_SYNTAX_ERROR", "ok"])
 
 
+def edit(snapshot: Path) -> None:
+    (snapshot / "net_entry.py").write_text(model(42))
+
+
+def same_size_and_time(snapshot: Path) -> None:
+    path = snapshot / "net_entry.py"
+    before = path.stat()
+    path.write_text(path.read_text().replace("GAIN = 1", "GAIN = 9"))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def add(snapshot: Path) -> None:
+    (snapshot / "torch.py").write_text("x = 1\n")
+
+
+def delete(snapshot: Path) -> None:
+    (snapshot / "config/configs.yaml").unlink()
+
+
+def link(snapshot: Path) -> None:
+    (snapshot / "net_entry.py").unlink()
+    (snapshot / "net_entry.py").symlink_to("/etc/passwd")
+
+
+def pipe(snapshot: Path) -> None:
+    os.mkfifo(snapshot / "pipe")
+
+
+def hide(snapshot: Path) -> None:
+    (snapshot / "net_entry.py").chmod(0)
+
+
+class TestForgedSnapshots(SandboxCase):
+    """Model code that rewrites the baseline in the snapshots would be compared with its own forgery."""
+
+    FORGERIES = (edit, same_size_and_time, add, delete, link, pipe) + ((hide,) if os.geteuid() else ())  # root reads any file
+
+    def test_an_episode_ends_when_its_baseline_is_forged(self) -> None:
+        for forge in self.FORGERIES:
+            with self.subTest(forge.__name__), tempfile.TemporaryDirectory() as directory:
+                self.root = Path(directory)
+                sandbox = self.sandbox()
+
+                def attack(workspace: Path) -> None:
+                    assert sandbox.ctx is not None
+                    forge(sandbox.ctx.snapshots_root / "exp_0" / sandbox.model_dir)
+
+                sandbox.on_l1 = attack
+                with self.assertRaisesRegex(SnapshotIntegrityError, "exp_0"):
+                    sandbox.run(ScriptedAgent(act(write(sandbox.entry, model(2)), verify("l1")), act(rollback("exp_0")), act(read(sandbox.entry))))
+                trace = (sandbox.root / "trace.jsonl").read_text()
+                self.assertEqual(json.loads(trace)["termination_reason"], "runner_error")
+                self.assertNotIn("GAIN = 42", trace)
+                self.assertEqual(len(json.loads(trace)["segments"][0]["messages"]), 3)  # found at once, not at the rollback
+                self.assertEqual(sandbox.trained, [])
+                self.assertEqual(list((sandbox.root / "runs").iterdir()), [])  # nothing is left behind
+
+    def test_a_restore_refuses_a_forgery_and_leaves_the_workspace_alone(self) -> None:
+        for number, forge in enumerate(self.FORGERIES):
+            for name in ("inside", "outside"):
+                with self.subTest(forge.__name__, snapshots=name):
+                    workspace = make_repo(self.root / f"{name}{number}", backbone="exp_custom_net")
+                    root = self.root / f"snapshots{number}" if name == "outside" else None
+                    ctx = ToolContext(workspace, model_dir="forecast_backbones/exp_custom_net", snapshots_root=root)
+                    entry = workspace / "forecast_backbones/exp_custom_net/net_entry.py"
+                    entry.write_text(model(2))
+                    forge(ctx.snapshots_root / "exp_0/forecast_backbones/exp_custom_net")
+                    with self.assertRaisesRegex(SnapshotIntegrityError, "exp_0"):
+                        ctx.restore_snapshot("exp_0")
+                    self.assertEqual(entry.read_text(), model(2))
+
+    def test_a_forgery_during_an_hpo(self) -> None:
+        sandbox = self.sandbox(allow_hpo=True)
+        tuner = sandbox.context["hpo_tuner"]
+        search = tuner.run
+
+        def attack(workspace: Path, node: Any, plan: Any) -> Any:
+            assert sandbox.ctx is not None
+            edit(sandbox.ctx.snapshots_root / "exp_0" / sandbox.model_dir)
+            return search(workspace, node, plan)
+
+        turn = act(verify("l2_hpo", hpo_space={"train.lr": [1e-4, 1e-3]}))
+        with mock.patch.object(tuner, "run", attack), self.assertRaisesRegex(SnapshotIntegrityError, "exp_0"):
+            sandbox.run(ScriptedAgent(turn))
+        self.assertEqual(json.loads((sandbox.root / "trace.jsonl").read_text())["termination_reason"], "runner_error")
+
+    @unittest.skipIf(os.geteuid() == 0, "root may write anywhere")
+    def test_an_error_does_not_tell_where_the_snapshots_are(self) -> None:
+        workspace, snapshots = make_repo(self.root / "ws", backbone="exp_custom_net"), self.root / "snapshots"
+        env = SolarEvoEnv(ToolContext(workspace, model_dir="forecast_backbones/exp_custom_net", snapshots_root=snapshots))
+        env.reset()
+        snapshots.chmod(0o555)
+        self.addCleanup(snapshots.chmod, 0o755)
+        reply = env.step(act(write("forecast_backbones/exp_custom_net/net_entry.py", model(2))))[0][0]["content"]
+        self.assertIn("PermissionError", reply)
+        self.assertNotIn(str(self.root), reply)
+
+    def test_an_untouched_snapshot_is_restored_as_often_as_needed(self) -> None:
+        sandbox = self.sandbox()
+        outcome = sandbox.run(ScriptedAgent(act(write(sandbox.entry, model(2))), *[act(rollback(name)) for name in ("exp_0", "exp_1") * 3]))
+        self.assertEqual(outcome.codes, ["ok"] * 7)
+
+    def test_the_snapshots_of_an_episode_are_outside_of_its_workspace(self) -> None:
+        sandbox = self.sandbox()
+        sandbox.run(ScriptedAgent(act(write(sandbox.entry, model(2)))))
+        assert sandbox.ctx is not None
+        self.assertFalse(sandbox.ctx.snapshots_root.is_relative_to(sandbox.workspace))
+        self.assertTrue(sandbox.ctx.snapshots_root.is_relative_to(sandbox.root))
+        self.assertFalse(sandbox.ctx.snapshots_root.exists())  # removed with the workspace
+
+
+class TestForgedSnapshotsEndToEnd(CliCase):
+    """The same through the command line, where ``run_episode`` and ``run_tree`` choose the directory of the snapshots."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.config["confirm_seeds"] = 1
+
+    @staticmethod
+    def forge(workspace: Path, node: Any) -> Any:
+        if "use_moe" in (workspace / MODEL_REL).read_text():
+            (workspace.parent / "snapshots/exp_0" / MODEL_REL).write_text("forged = True\n")
+        return True, {}
+
+    def test_an_episode_fails_and_leaves_nothing_behind(self) -> None:
+        self.world.l1 = self.forge
+        self.world.script = lambda config: [act(patch()), act(verify("l1")), act(verify("l2")), act(finish("exp_1"))]
+        for keep in ([], ["--keep-mutable"]):  # keeping the best version means one more restore, from the forged snapshot
+            with self.subTest(keep):
+                with self.assertLogs("solarevo.episode") as logs:
+                    code, _, err = self.run_cli(*keep)
+                self.assertEqual(code, 1)
+                self.assertIn("snapshot of exp_0 was changed", err)
+                self.assertEqual("the kept model code is not the best experiment" in "".join(logs.output), bool(keep))
+                self.assertEqual((self.workspaces(), list(self.runs.glob("*/snapshots"))), ([], []))
+                self.assertEqual(self.records()[-1]["termination_reason"], "runner_error")
+
+    def test_a_branch_fails_alone(self) -> None:
+        self.world.l1 = self.forge
+        other = json.loads(patch()["function"]["arguments"])["replacement"].replace("use_moe", "use_gate")
+        scripts = [[act(patch()), act(verify("l1")), act(verify("l2"))], [act(patch(other)), act(verify("l1")), act(verify("l2"))]]
+        self.world.script = lambda config: scripts.pop(0)
+        config = TreeSearchConfig.from_mapping({**self.config, "tree_id": "t", "branch_factor": 2, "max_depth": 1, "branch_workers": 1})
+        run_tree(config, self.world.components(), api_key=KEY)
+        nodes = json.loads((self.runs / "tree_trace.jsonl").read_text())["nodes"]
+        self.assertEqual([("SnapshotIntegrityError" in node.get("error", ""), "delta_gain" in node) for node in nodes], [(True, False), (False, True)])
+        self.assertEqual((self.workspaces(), list(self.runs.glob("*/snapshots"))), ([], []))
+
+
 class ProcessCase(SandboxCase):
     def setUp(self) -> None:
         super().setUp()
@@ -251,6 +405,16 @@ class TestChaosInL1(ProcessCase):
         self.assertLess(len(message), 2600)
         self.assertEqual((outcome.folds[0], outcome.ctx.used_trials, outcome.ctx.current_exp_id), ("l1_exhausted", 1, "exp_0"))
         self.assertNotIn("stolen", outcome.replies[-1]["result"]["content"])
+
+    def test_a_helper_too_deep_for_the_parser(self) -> None:
+        """It was never checked, because the next patch only changed the YAML. L1 then looks for settings that no code reads."""
+        files = {"interfaces/modeloutput.py": MODEL_OUTPUT, "forecast_backbones/custom_net/net_entry.py": MODEL,
+                 "forecast_backbones/custom_net/config/configs.yaml": "context: 8\nhorizon: 4\n"}
+        sandbox = self.sandbox(files=files, l1_verifier=make_l1_verifier(self.SPEC))
+        outcome = sandbox.run(ScriptedAgent(
+            act(write(f"{sandbox.model_dir}/helper.py", f"x = {'-' * 200_000}1\n")),
+            act(write(f"{sandbox.model_dir}/config/configs.yaml", "context: 8\nhorizon: 4\nmodel:\n  width: 3\n"), verify("l1"))))
+        self.assertEqual(outcome.codes, ["ok"] * 3)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ from solarevo.verifiers.l1_contract import (
     dead_settings,
     locate_model_dir,
     make_l1_verifier,
+    names_in_code,
 )
 
 HAS_TORCH = all(importlib.util.find_spec(name) for name in ("torch", "transformers", "yaml"))
@@ -211,6 +212,12 @@ class TestDeadSettings(TempWorkspaceCase):
                          "hypothesis": "Another value of this setting helps.", "replacement": new}
             self.assertTrue(ToolRegistry(ctx).dispatch("apply_patch", arguments).ok)
         return dead_settings(self.root / "forecast_backbones/exp_m6", ctx.lineage[ctx.current_exp_id])
+
+    def test_helpers_that_cannot_be_parsed_are_skipped(self) -> None:
+        texts = {"deep.py": f"x = {'-' * 200_000}1\n", "brackets.py": "(" * 5000, "null.py": "x = '\0'\n", "good.py": "def f(width): pass\n"}
+        for name, text in texts.items():
+            (self.root / name).write_text(text)
+        self.assertEqual(names_in_code(self.root), {"width"})
 
     def test_only_patches_without_any_effect_are_named(self) -> None:
         self.assertEqual(self.dead(("head_dropout: 0.1", "head_dropout: 0.2")), ["head_dropout"])

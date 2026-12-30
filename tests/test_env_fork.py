@@ -25,6 +25,7 @@ from solarevo.paper_rag import PaperKB, PaSaHints, build_kb
 from solarevo.runtime import SolarEvoEnv, prompt_sha256
 from solarevo.runtime.prompts import PromptContext
 from solarevo.tools import ToolContext, ToolRegistry
+from solarevo.tools.context import SnapshotIntegrityError
 from solarevo.verifiers.workspace import FrozenIntegrityError, WorkspaceError, WorkspaceManager
 
 BASELINE = "class M6Model:\n    dropout = 0.1\n"  # written by make_context
@@ -245,12 +246,33 @@ class TestForkContext(TempCase):
         self.assertTrue(run(child, rollback("exp_0")).ok)
         self.assertFalse((child.workspace_root / ".solarevo_snapshots").exists())
 
-    def test_links_in_a_snapshot_are_not_copied(self) -> None:
-        """A link could lead a later rollback of the child back into the parent's files."""
+    def test_a_forged_snapshot_is_not_handed_to_a_child(self) -> None:
+        """Whichever version was forged: the child may roll back to any of them. Nothing is written then."""
+        for exp_id in ("exp_0", "exp_1"):
+            with self.subTest(exp_id):
+                path = self.parent.snapshots_root / exp_id / MODEL_REL
+                original = path.read_text()
+                path.write_text("forged = True\n")
+                target = self.directory(f"child_{exp_id}")
+                with self.assertRaisesRegex(SnapshotIntegrityError, exp_id):
+                    self.parent.fork_to(target)
+                self.assertEqual(os.listdir(target), [])
+                path.write_text(original)
+
+    def test_a_child_checks_its_own_copies(self) -> None:
+        child = self.parent.fork_to(self.directory("child"))
+        (child.snapshots_root / "exp_0" / MODEL_REL).write_text("forged = True\n")
+        with self.assertRaisesRegex(SnapshotIntegrityError, "exp_0"):
+            child.restore_snapshot("exp_0")
+        self.assertEqual((code(child), self.parent.restore_snapshot("exp_0")[0], code(self.parent)), (SECOND, True, BASELINE))
+
+    def test_a_link_in_a_snapshot_is_a_forgery(self) -> None:
+        """It could lead a later rollback of the child back into the parent's files."""
         (self.parent.snapshots_root / "exp_1/forecast_backbones/exp_m6/link.py").symlink_to(self.parent.workspace_root / MODEL_REL)
-        child = self.parent.fork_to(self.directory("child"), target_exp_id="exp_1")
-        self.assertFalse((child.workspace_root / "forecast_backbones/exp_m6/link.py").exists())
-        self.assertEqual([p for p in child.workspace_root.rglob("*") if p.is_symlink()], [])
+        target = self.directory("child")
+        with self.assertRaisesRegex(SnapshotIntegrityError, "exp_1"):
+            self.parent.fork_to(target, target_exp_id="exp_1")
+        self.assertEqual(os.listdir(target), [])
 
     def test_results_of_the_child_do_not_reach_the_parent(self) -> None:
         before = tree_digest(self.parent.workspace_root)

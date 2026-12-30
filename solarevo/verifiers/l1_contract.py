@@ -166,7 +166,7 @@ def names_in_code(model_dir: Path) -> Set[str]:
     for path in model_dir.rglob("*.py"):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+        except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):  # the last two: nested too deeply
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):

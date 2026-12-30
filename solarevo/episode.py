@@ -28,7 +28,7 @@ from solarevo.runtime.llm_client import OpenAIChatClient
 from solarevo.runtime.prompts import SYSTEM_PROMPT
 from solarevo.runtime.runner import OpenAIRunner
 from solarevo.tools import ToolContext, reward_telemetry
-from solarevo.tools.context import HpoTuner, L1VerifierFn, L2VerifierFn
+from solarevo.tools.context import HpoTuner, L1VerifierFn, L2VerifierFn, SnapshotIntegrityError
 from solarevo.verifiers.l1_contract import make_l1_verifier
 from solarevo.verifiers.l2_hpo_runner import L2HpoTuner
 from solarevo.verifiers.l2_proxy_runner import L2ProxyConfig, L2RunResult, make_l2_verifier, run_l2_proxy
@@ -305,6 +305,7 @@ def run_episode(
         ctx = ToolContext(
             workspace,
             model_dir=manager.mutable_rel,
+            snapshots_root=manager.snapshots_root(workspace),
             diagnoses={"exp_0": baseline.diagnosis} if baseline.diagnosis else {},
             max_trials=config.max_trials,
             max_l1_retries=config.max_l1_retries,
@@ -343,7 +344,10 @@ def run_episode(
                 hints.close()  # type: ignore[union-attr]
             if config.keep_mutable:
                 # An episode that ends on its budget leaves the last experiment in place, not the best one.
-                restored, message = ctx.restore_snapshot(env.episode_record()["best_exp_id"])
+                try:
+                    restored, message = ctx.restore_snapshot(env.episode_record()["best_exp_id"])
+                except SnapshotIntegrityError as exc:  # must not hide why the episode ended
+                    restored, message = False, str(exc)
                 if not restored:
                     logger.warning("%s: the kept model code is not the best experiment: %s", episode_id, message)
 

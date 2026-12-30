@@ -222,8 +222,16 @@ class WorkspaceManager:
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).symlink_to(target, target_is_directory=target.is_dir())
 
+    @staticmethod
+    def snapshots_root(workspace_root: PathLike) -> Path:
+        """Where the ``ToolContext`` of a workspace should keep its snapshots: beside the workspace, not in it.
+
+        ``cleanup`` deletes the directory with the workspace.
+        """
+        return Path(workspace_root).resolve().parent / "snapshots"
+
     def cleanup(self, workspace_root: PathLike) -> Optional[Path]:
-        """Delete one workspace; return the kept artifact directory, if any.
+        """Delete one workspace and its ``snapshots_root``; return the kept artifact directory, if any.
 
         Links are removed, never followed. Only a directory that this manager created, and that is still
         the same inode, is deleted. Other files in the episode directory (traces, L2 output) stay.
@@ -240,6 +248,11 @@ class WorkspaceManager:
                 artifact.parent.mkdir(exist_ok=True)
                 mutable.rename(artifact)
             _remove_tree(workspace)
+        snapshots = self.snapshots_root(workspace)
+        if snapshots.is_symlink():
+            snapshots.unlink()
+        elif snapshots.is_dir():
+            _remove_tree(snapshots)
         with self._lock:
             self._records.pop(workspace, None)
         if episode_dir.is_dir() and not any(episode_dir.iterdir()):
