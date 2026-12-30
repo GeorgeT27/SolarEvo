@@ -44,7 +44,8 @@ def trial(name: str, **options: Any) -> List[Dict[str, Any]]:
     return [act(edit(name, **options)), act(verify("l1")), act(verify("l2"))]
 
 
-BAD = [act(patch(BROKEN)), act(verify("l1"))] * 2  # with max_l1_retries=1 the second failure ends the trial
+# With max_l1_retries=1 the second failure ends the trial.
+BAD = [act(patch(BROKEN)), act(verify("l1")), act(patch(BROKEN + "# again\n")), act(verify("l1"))]
 
 
 class FakeTuner:

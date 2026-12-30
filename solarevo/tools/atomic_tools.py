@@ -201,10 +201,13 @@ def apply_patch(
     if err_msg or resolved is None:
         return _fail_path(ctx, "WRITE_FORBIDDEN", err_msg or "Write denied.", file_path)
 
-    old_text = resolved.read_text(encoding="utf-8") if resolved.exists() else ""
+    exists = resolved.exists()
+    if exists and not resolved.is_file():  # model code may have left a pipe there, and reading one never ends
+        return _fail_path(ctx, "WRITE_FORBIDDEN", f"Not a regular file: {file_path}", file_path)
+    old_text = resolved.read_text(encoding="utf-8") if exists else ""
 
     if mode == "replace_block":
-        if not resolved.exists():
+        if not exists:
             return _fail_path(ctx, "FILE_NOT_FOUND", f"Cannot replace_block on missing file: {file_path}", file_path)
         if not target_block:
             return _fail(ctx, "MISSING_TARGET_BLOCK", "target_block is required when mode='replace_block'.")
@@ -224,9 +227,16 @@ def apply_patch(
             )
         new_text = old_text.replace(target_block, replacement, 1)
     else:
-        resolved.parent.mkdir(parents=True, exist_ok=True)
         new_text = replacement
+    if exists and new_text == old_text:
+        return _fail(
+            ctx,
+            "NO_OP_PATCH",
+            f"The patch leaves {file_path} exactly as it is, so no new version was created. "
+            "Change the code, or go on with verify_and_run for the current version.",
+        )
 
+    resolved.parent.mkdir(parents=True, exist_ok=True)
     resolved.write_text(new_text, encoding="utf-8")
 
     diff_lines = list(
@@ -278,12 +288,14 @@ def _check_python_ast(workspace_root: Path, changed_files: List[str]) -> Optiona
         if not rel.endswith(".py"):
             continue
         p = workspace_root / rel
-        if not p.exists():
+        if not p.is_file():
             return f"Modified Python file missing: {rel}"
         try:
             ast.parse(p.read_text(encoding="utf-8"), filename=rel)
         except SyntaxError as exc:
             return f"SyntaxError in {rel} line {exc.lineno}: {exc.msg}"
+        except (ValueError, RecursionError, MemoryError) as exc:  # not UTF-8, or nested too deeply for the parser
+            return f"{rel} cannot be parsed: {type(exc).__name__}: {exc}"
     return None
 
 
@@ -413,6 +425,21 @@ def _run_hpo(ctx: ToolContext, node: ExperimentNode, space: Optional[Mapping[str
     )
 
 
+def _check_and_restore(
+    ctx: ToolContext, verifier: Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]], node: ExperimentNode
+) -> Tuple[bool, Dict[str, Any]]:
+    """Run a verifier on the current version, then put its files back.
+
+    Model code can write into its own directory. What it leaves there would make L2 refuse the version, whose files
+    then differ from its snapshot, or become part of the next version without appearing in any diff.
+    """
+    outcome = verifier(ctx.workspace_root, node)
+    retries = ctx.l1_retries_used
+    ctx.restore_snapshot(node.exp_id)
+    ctx.l1_retries_used = retries
+    return outcome
+
+
 def verify_and_run(
     ctx: ToolContext, *, mode: str, exp_id: Optional[str] = None, hpo_space: Optional[Mapping[str, Any]] = None
 ) -> ToolResponse:
@@ -456,7 +483,7 @@ def verify_and_run(
         # 2) Pluggable M6 contract / forward-backward shape / NaN / param-budget verifier
         details: Dict[str, Any] = {"ast_ok": True}
         if ctx.l1_verifier is not None:
-            passed, v_info = ctx.l1_verifier(ctx.workspace_root, node)
+            passed, v_info = _check_and_restore(ctx, ctx.l1_verifier, node)
             details.update(v_info or {})
             if not passed:
                 node.l1_passed = False
@@ -500,13 +527,21 @@ def verify_and_run(
                 f"{target_id} already has an L2 score (delta_gain {node.delta_gain:+.4f}); the same code would score the same. "
                 f"No trial was charged. Use apply_patch to create a new version first{tuning}.",
             )
+        if target_id != ctx.current_exp_id:
+            # Training uses the files in the workspace, so the score would be recorded for the wrong code.
+            return _fail(
+                ctx,
+                "STALE_WORKSPACE",
+                f"The workspace holds {ctx.current_exp_id}, not {target_id}. No trial was charged. "
+                f"Run rollback_or_finish(mode='rollback', target_exp_id='{target_id}') first.",
+            )
         if ctx.l2_verifier is None:
             return _fail(ctx, "L2_VERIFIER_NOT_CONFIGURED", "No L2 proxy runner is attached to ToolContext.")
 
         ctx.used_trials += 1
         ctx.n_l2_runs += 1
         node.gain_to_beat = ctx.gain_to_beat(target_id)
-        ok_run, l2_info = ctx.l2_verifier(ctx.workspace_root, node)
+        ok_run, l2_info = _check_and_restore(ctx, ctx.l2_verifier, node)
         if not ok_run:
             msg = truncate_traceback(str(l2_info.get("message", "L2 proxy training failed.")))
             tag = _tag_of(l2_info.get("failure_tag"), FailureTag.L1_NAN_BUDGET)

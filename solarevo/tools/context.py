@@ -298,7 +298,10 @@ class ToolContext:
         if not cleaned or cleaned.startswith("/") or ".." in Path(cleaned).parts:
             return None, f"Path '{rel_path}' must be a clean relative path inside workspace without '..'."
 
-        resolved = (self.workspace_root / cleaned).resolve()
+        try:
+            resolved = (self.workspace_root / cleaned).resolve()
+        except RuntimeError:  # a link to itself, before Python 3.13
+            return None, f"Path '{rel_path}' cannot be resolved."
         try:
             rel_posix = resolved.relative_to(self.workspace_root).as_posix()
         except ValueError:
@@ -319,7 +322,10 @@ class ToolContext:
         return f"exp_{self._exp_counter}"
 
     def _snapshot_mutable_area(self, exp_id: str) -> str:
-        """Snapshot all files matching write_allow_prefixes for fast rollback."""
+        """Snapshot all files matching write_allow_prefixes for fast rollback.
+
+        Links are left out: model code can plant them, and a copy of what they show would be readable as model code.
+        """
         snap_dir = self.snapshots_root / exp_id
         if snap_dir.exists():
             shutil.rmtree(snap_dir)
@@ -330,12 +336,7 @@ class ToolContext:
             for item in fb_root.iterdir():
                 rel = f"forecast_backbones/{item.name}"
                 if any(rel.startswith(p.rstrip("/")) for p in self.write_allow_prefixes):
-                    dst = snap_dir / rel
-                    if item.is_dir():
-                        shutil.copytree(item, dst)
-                    elif item.is_file():
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(item, dst)
+                    _copy_files(item, snap_dir / rel)
 
         if exp_id in self.lineage:
             self.lineage[exp_id].snapshot_dir = str(snap_dir)
@@ -356,21 +357,14 @@ class ToolContext:
             for item in list(fb_root.iterdir()):
                 rel = f"forecast_backbones/{item.name}"
                 if any(rel.startswith(p.rstrip("/")) for p in self.write_allow_prefixes):
-                    if item.is_dir():
-                        shutil.rmtree(item)
-                    elif item.is_file():
-                        item.unlink()
+                    _remove(item)
 
         # Copy snapshot contents back
         snap_fb = snap_dir / "forecast_backbones"
         if snap_fb.exists():
             fb_root.mkdir(parents=True, exist_ok=True)
             for item in snap_fb.iterdir():
-                dst = fb_root / item.name
-                if item.is_dir():
-                    shutil.copytree(item, dst)
-                elif item.is_file():
-                    shutil.copy2(item, dst)
+                _copy_files(item, fb_root / item.name)
 
         self.current_exp_id = target_exp_id
         self.l1_retries_used = 0
@@ -380,3 +374,43 @@ class ToolContext:
 def _links(directory: str, names: List[str]) -> List[str]:
     """For ``copytree(ignore=...)``. Snapshots have none, unless model code put one there."""
     return [name for name in names if os.path.islink(os.path.join(directory, name))]
+
+
+def _copy_files(source: Path, target: Path) -> None:
+    """Copy a file, or a directory without links, pipes and the like."""
+    if not _is_plain(source):
+        return
+    _make_accessible(source)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_dir():
+        shutil.copytree(source, target, ignore=lambda directory, names: [name for name in names if not _is_plain(Path(directory, name))])
+    else:
+        shutil.copy2(source, target)
+
+
+def _remove(path: Path) -> None:
+    """Delete a file or directory; a link is deleted itself, not what it shows."""
+    if path.is_symlink() or not path.is_dir():
+        path.unlink()
+        return
+    _make_accessible(path)
+    shutil.rmtree(path)
+
+
+def _is_plain(path: Path) -> bool:
+    mode = path.lstat().st_mode
+    return stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+
+
+def _make_accessible(root: Path) -> None:
+    """Give the owner back the permissions that model code may have removed; without them, a rollback stops halfway."""
+    def fix(path: Path) -> None:
+        mode = path.lstat().st_mode
+        needed = stat.S_IRWXU if stat.S_ISDIR(mode) else stat.S_IRUSR | stat.S_IWUSR
+        if _is_plain(path) and mode & needed != needed:
+            path.chmod(stat.S_IMODE(mode) | needed)
+
+    fix(root)
+    for directory, names, files in os.walk(root):  # top-down, so a directory is readable before it is entered
+        for name in (*names, *files):
+            fix(Path(directory, name))

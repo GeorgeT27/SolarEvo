@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from unittest import mock
 
-from runtime_fixtures import MODEL_REL, act, call, finish, patch, score_baseline, verify
+from runtime_fixtures import MODEL_REL, act, call, finish, patch, rollback, score_baseline, verify
 
 from solarevo.check_env import PACKAGES
 from solarevo.cli import main
@@ -468,7 +468,7 @@ class TestKeySafety(CliCase):
             return False, {"message": child.stdout[-1500:] + str(os.environ.get("OPENAI_API_KEY"))}
 
         self.world.l1 = l1
-        self.world.script = lambda config: [act(patch()), act(verify("l1")), act(score_baseline()), act(finish("exp_0"))]
+        self.world.script = lambda config: [act(patch()), act(verify("l1")), act(rollback("exp_0")), act(score_baseline()), act(finish("exp_0"))]
         with mock.patch.dict(os.environ, {"DEEPSEEK_KEY": KEY}):
             code, out, err = self.run_cli("--api-key-env", "DEEPSEEK_KEY", "--keep-mutable")
             self.assertEqual(os.environ["DEEPSEEK_KEY"], KEY)  # restored for the caller

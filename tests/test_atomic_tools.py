@@ -229,6 +229,7 @@ class TestControlledAtomicTools(unittest.TestCase):
             self.assertIn("apply_patch", again.error["message"])
         self.assertEqual((trained, self.ctx.used_trials, self.ctx.n_l2_runs, self.ctx.lineage["exp_1"].delta_gain), ([], 1, 1, 0.009))
         self.assertIsNone(self.ctx.lineage["exp_1"].failure_tag)
+        self.assertTrue(self.ctx.restore_snapshot("exp_0")[0])
         self.assertTrue(self.reg.dispatch("verify_and_run", {"mode": "l2", "exp_id": "exp_0"}).ok)  # it has no score of its own
         self.assertEqual(trained, ["exp_0"])
 
