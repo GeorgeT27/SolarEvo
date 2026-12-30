@@ -101,10 +101,13 @@ def normalize_assistant_message(message: Any, *, call_id_prefix: str = "call") -
     if reasoning:
         normalized["reasoning"] = reasoning
     normalized["content"] = _strip_native_markup(content)
-    tool_calls = [
-        _normalize_tool_call(tool_call, f"{call_id_prefix}_{i}")
-        for i, tool_call in enumerate(_get(message, "tool_calls") or [])
-    ]
+    raw_calls = _get(message, "tool_calls")
+    tool_calls: List[Dict[str, Any]] = []
+    for i, tool_call in enumerate(raw_calls if isinstance(raw_calls, (list, tuple)) else []):
+        call = _normalize_tool_call(tool_call, f"{call_id_prefix}_{i}")
+        if any(call["id"] == other["id"] for other in tool_calls):  # servers reject a history with two answers to one id
+            call["id"] = f"{call_id_prefix}_{i}"
+        tool_calls.append(call)
     if tool_calls:
         normalized["tool_calls"] = tool_calls
     normalized["loss_mask"] = 1
@@ -123,14 +126,20 @@ def _normalize_tool_call(tool_call: Any, fallback_id: str) -> Dict[str, Any]:
     else:
         arguments = json.dumps({k: v for k, v in parsed.items() if v is not None}, ensure_ascii=False)
     return {
-        "id": _get(tool_call, "id") or fallback_id,
+        "id": _encodable(_get(tool_call, "id") or fallback_id),
         "type": "function",
         "function": {"name": _encodable(_get(function, "name") or ""), "arguments": _encodable(arguments)},
     }
 
 
-def _encodable(text: str) -> str:
-    """Replace lone surrogates: one of them would make the whole episode impossible to write."""
+def _encodable(value: Any) -> str:
+    """Replace lone surrogates: one of them would make the whole episode impossible to write.
+
+    Some servers send a text as a list of parts, or a number where the API has a text; these must not end the episode.
+    """
+    if isinstance(value, (list, tuple)) and all(isinstance(_get(part, "text"), str) for part in value):
+        value = "".join(_get(part, "text") for part in value)
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     return text.encode("utf-8", errors="replace").decode("utf-8")
 
 

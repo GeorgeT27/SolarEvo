@@ -448,8 +448,8 @@ class _Tree:
         """Whether an L2 call may get past the checks of the tool. True in doubt: then it waits for its selection."""
         ctx = branch.running.ctx
         node = ctx.lineage.get(str(arguments.get("exp_id") or ctx.current_exp_id).strip())
-        if node is None or not node.l1_passed:
-            return False
+        if node is None or not node.l1_passed or node.exp_id != ctx.current_exp_id:
+            return False  # the last: STALE_WORKSPACE
         if arguments["mode"] == "l2":
             return node.delta_gain is None  # else ALREADY_SCORED, which the model has to see
         return node.parent_exp_id is None or node.delta_gain is not None

@@ -305,7 +305,7 @@ class TestHpo(Case):
         self.assertEqual((self.ctx.used_trials, self.trainings()), (0, 0))
         self.verify("l2")
         self.refused(self.verify("l2_hpo", hpo_space=LR), "HPO_BUDGET_TOO_SMALL")
-        self.score(self.FLAT)  # another version takes the last trial
+        self.score({42: 0.01})  # another version takes the last trial
         self.refused(self.verify("l2_hpo", hpo_space=LR), "TRIAL_BUDGET_EXHAUSTED")
         self.ctx.allow_hpo = False
         self.refused(self.verify("l2_hpo", hpo_space=LR), "HPO_DISABLED")

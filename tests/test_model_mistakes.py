@@ -66,7 +66,7 @@ class TestModelMistakes(unittest.TestCase):
         env = self.start()
         (self.root / "forecast_backbones/m6").symlink_to("exp_m6")
         for name in (f" {MODEL_REL} ", "forecast_backbones/m6/transformer_models.py"):
-            tool_call = patch()
+            tool_call = patch(f"{VALID}# {name.strip()}\n")
             tool_call["function"]["arguments"] = json.dumps({**json.loads(tool_call["function"]["arguments"]), "file_path": name})
             self.assertTrue(self.reply(env, tool_call)["ok"])
             self.assertEqual(self.ctx.lineage[self.ctx.current_exp_id].changed_files, [MODEL_REL])
