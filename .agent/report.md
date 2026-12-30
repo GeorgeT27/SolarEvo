@@ -4,56 +4,71 @@
 
 ## Round
 
-Round 006（与 `.agent/spec.md` 一致）
+Round 007（与 `.agent/spec.md` 一致）
 
 ## Status
 
-DONE
+NEEDS_DECISION
 
 ## Branch & Commit SHA
 
-- Branch: `agent/r006-tree-e2e-fixes`
-- Commit: `05c20097d68750e18775b9b0e783362eeaf6a896`（最后一个代码 commit）
+- Branch: `agent/r007-layer1-stub-adversarial-tests`
+- Commit: 无代码提交。分支上最后一个非回执 commit 是 spec 的 `30956fb`。
 
 ## Changed Files
 
-- **P0-1 优势反转**：`solarevo/tree/schema.py`、`solarevo/tree/runner.py`、`solarevo/tree/advantage.py`。新增 `is_retest`、`parent_backup`、`child_weight`，默认 `floored_blend`；重测节点不计入父节点均值，旧轨迹也能识别。
-- **P0-2 重复 L2**：`solarevo/tools/atomic_tools.py` 返回 `ALREADY_SCORED`，不扣预算；`runner.py::_would_train` 同步返回 `False`。
-- **P0-3 树分支提示**：`solarevo/tree/runner.py`。`max_trials` 按剩余层数设置；去掉 “This is the last trial...”；`notes` 末尾加一行分支约束。
-- **P1-1 `hpo_space` 示例**：`solarevo/tools/schemas.py`、`solarevo/runtime/sft_export.py`。schema 总长 3798 字符，结构哈希不变，新版本哈希为 `sha256:af3f959d1899904a`，旧哈希已列入兼容表。
-- **P1-2 大纲排序**：`solarevo/tools/code_outline.py`。用真实 M8 目录核对，顺序为 `transformer_models.py`、`axial_response.py`、`features.py`、`station_report.py`。
-- **P2-1 文档**：`doc/07_TREE_SEARCH_AND_CONTEXT_COMPRESSION_SPEC.md` 第 8 节。
-- **新增测试**：`tests/test_tree_advantage_and_dpo.py`、`tests/test_tree_runner.py`、`tests/test_code_outline.py`、`tests/test_atomic_tools.py`。先写测试并确认失败，再写实现。
+- `.agent/report.md`（仅本回执）。Stub Agent 套件和两处修复都没有提交。
 
-### 放行的 5 个既有用例
+## 停手原因
 
-| 用例 | 调整 |
-|---|---|
-| `test_the_winner_becomes_a_confirmed_experiment` | 先断言 `ALREADY_SCORED`，再直接调用 L2 验证器，确认同一份文件得分相同 |
-| `test_refusals_cost_nothing` | 改用一个新版本耗尽预算 |
-| `test_verifiers_can_be_replaced_or_removed` | 先打补丁、过 L1，再对新版本 `exp_3` 跑 L2 |
-| `test_a_diagnosis_callback_of_the_child_fills_only_the_child` | 同上 |
-| `test_l1_then_l2_scores_the_patched_code` | 用一个未评分的旧版本检查“工作区已变”的拒绝和回滚后的 L2，并核对分数 |
+触发 Stop Condition 第 2、3 条：Goal 第一节第 4 项的两处修复会使 6 个既有用例失败，而它们都在本轮禁止修改的文件里。
 
-此外，`test_values_and_advantages_match_a_calculation_by_hand` 改为显式传 `parent_backup="child_mean"`，因为它手算的是原算法；数值断言未变。
+| 测试 | 冲突的修复 | 原因 |
+|---|---|---|
+| `test_atomic_tools.py::test_a_scored_version_is_not_trained_again` | `l2` 前置 `STALE_WORKSPACE` | 工作区是 `exp_1` 时对 `exp_0` 跑 L2，断言成功 |
+| `test_cli.py::test_patched_model_code_cannot_read_the_key` | 同上 | L1 失败后不回滚，直接对 `exp_0` 跑 L2，再 `finish` |
+| `test_model_mistakes.py::test_changed_files_are_canonical` | 拒绝空补丁 | 用两种路径写法写入相同内容 |
+| `test_multi_seed_hpo.py::test_refusals_cost_nothing` | 同上 | 连续两次写入相同模型来耗尽预算 |
+| `test_tree_runner.py::test_failed_l1_is_kept_as_a_node_without_l2` | 同上 | 共用常量 `BAD` 把同一个坏补丁提交两次，断言 `exp_2` |
+| `test_tree_advantage_and_dpo.py::test_from_run_tree` | 同上 | 同样使用 `BAD` |
+
+前两个用例依赖的正是 spec 要修的缺陷：拿 `exp_1` 的代码给 `exp_0` 记分。其余四个只是用了重复内容，测试意图与空补丁无关。
 
 ## Acceptance Output
 
-系统 `python3` 缺少 numpy、torch 等依赖，因此在已装依赖的虚拟环境（Python 3.12）中运行，完整单进程：
+没有对本分支运行 `Acceptance Cmd`，因为没有代码改动。以下是在仓库外临时副本中的探测，使用已装依赖的虚拟环境（Python 3.12），把整套测试分两半并行运行，不是单进程 discover。
+
+1. 只加两处修复，不改测试：
 
 ```text
-$ python -m unittest discover -s tests -v
-Ran 667 tests in 150.116s
-OK (skipped=4)
+Ran 182 tests in 113.916s   FAILED (failures=1, skipped=6)
+Ran 485 tests in 44.808s    FAILED (failures=5, skipped=1)
 ```
 
-跳过的 4 个是真实模型冒烟测试，需设置 `SOLAREVO_SMOKE=1`，本轮没有运行。
+2. 再按下面方案 A 调整测试：
+
+```text
+Ran 182 tests in 108.790s   OK (skipped=6)
+Ran 485 tests in 44.185s    OK (skipped=1)
+```
+
+探测代码没有带入本分支。探测只覆盖 `atomic_tools.py` 中的两处拒绝，没有改 `_would_train`。
+
+## 需要决定的问题
+
+**是否允许调整这 6 个用例？**
+
+- **方案 A（建议）：放行 5 个文件中的最小调整**，两处修复按 spec 原文实现。已验证全部通过，断言不变：
+  - `tests/test_atomic_tools.py`：对 `exp_0` 跑 L2 前先恢复 `exp_0`。
+  - `tests/test_cli.py`：剧本中在 `score_baseline()` 前加 `rollback("exp_0")`，并导入 `rollback`。
+  - `tests/test_model_mistakes.py`：两次补丁使用不同内容。
+  - `tests/test_multi_seed_hpo.py`：第二个版本改用 `{42: 0.01}`。
+  - `tests/test_tree_runner.py`：`BAD` 的第二个坏补丁加一行注释；`test_tree_advantage_and_dpo.py` 随之通过，无需修改。
+- **方案 B：本轮不修这两处**，只交付 Stub Agent 套件，用测试锁定当前行为，修复留到下一轮。
+  - 代价：脏工作区记分的缺陷继续存在。
 
 ## Risks / Blockers
 
-- **没有重跑真实 E2E**：六项修复只经过离线测试。新提示能否让弱模型在第 1 层做结构改动，需要真实 LLM 验证。
-- **与 spec 字面的一处差异**：分支约束中的 `l2_hpo` 只在父版本还能调参时出现（HPO 已开启、未调过参）。对已调参的父版本推荐它，会得到 `HPO_ALREADY_DONE`。
-- **`ALREADY_SCORED` 推荐 `l2_hpo` 的条件按 spec 原文实现**，没有检查另外两种情况：剩余次数少于 `hpo_trial_cost`，或目标不是当前版本。这时模型仍可能遇到一次不扣预算的拒绝。
-- **单链行为改变**：已评分版本（含 HPO 产生的版本）不能再用普通 L2 复核。
-- **优势数值不可与旧结果直接比较**：默认算法已变，需要复现旧数值时传 `parent_backup="child_mean"`；含重测节点的树即使这样也会不同。
-- **自定义 `leaf_reward_fn`**：默认模式下也会对有子节点的节点调用，此前只对叶节点调用。
+- **其余部分尚未开工**：Stub Agent 框架、不变式验收器和六大攻击面与本冲突无关，但按“立即停手”的规定没有先做。
+- **选方案 A 时**，请在下一轮 spec 的 `Allowed Paths` 中加入上述 5 个测试文件，并注明只允许这些调整。
+- **检查顺序建议**：`l2` 依次检查 L1 是否通过、预算、`ALREADY_SCORED`、`STALE_WORKSPACE`。探测用的就是这个顺序。对已评分的旧版本会返回 `ALREADY_SCORED`，不会先引导模型回滚，再拒绝一次。
