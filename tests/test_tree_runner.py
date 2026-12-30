@@ -192,6 +192,65 @@ class TestRolloutTree(TreeCase):
         self.assert_clean()
         self.assertEqual(sorted(os.listdir(self.runs)), ["baseline_cache", "tree_trace.jsonl"])
 
+    def prompts(self) -> Dict[str, str]:
+        return {name: node["segment"]["messages"][1]["content"] for name, node in self.nodes().items()}
+
+    def test_prompts_fit_the_depth(self) -> None:
+        self.world.scripts = [trial(name) for name in "abcd"]
+        self.world.by_code = {"a": 0.01}
+        for number, policy in enumerate(("dual_track", "base")):
+            with self.subTest(policy):
+                self.world.client_configs.clear()
+                self.tree(branch_factor=2, policy=policy, tree_id=f"t{number}")
+                prompts = self.prompts()
+                self.assertEqual(len(prompts), 4)
+                for name, text in prompts.items():
+                    depth, parent = int(name[2]), f"exp_{int(name[2]) - 1}"
+                    self.assertIn(f"Trials remaining: {3 - depth}/{3 - depth}.", text)
+                    self.assertIn(f"(depth {depth}/2)", text)
+                    self.assertIn(f"on top of {parent}", text)
+                    self.assertIn("verify_and_run(mode='l2_hpo', ...)", text)
+                    self.assertNotIn("last trial", text)
+                    self.assertNotIn("or finish with it", text)
+                self.assertEqual(len({node["prompt_sha256"] for node in self.nodes().values()}), 2)
+
+    def test_the_prompt_does_not_suggest_tuning_that_would_be_refused(self) -> None:
+        tune = [act(verify("l2_hpo", hpo_space={"train.lr": [1e-4, 2e-4]}))]
+        self.world.scripts = [tune, trial("a"), trial("b"), trial("c")]
+        self.tree(branch_factor=2)
+        self.assertEqual(self.nodes()["n_2_0"]["parent_node_id"], "n_1_0")  # a tuned version
+        self.assertIn("(depth 2/2)", self.prompts()["n_2_0"])
+        self.assertNotIn("verify_and_run(mode='l2_hpo'", self.prompts()["n_2_0"])
+        self.world.client_configs.clear()
+        self.world.scripts = [trial("a"), trial("b")]
+        self.tree(branch_factor=2, max_depth=1, allow_hpo=False, tree_id="u")
+        self.assertNotIn("verify_and_run(mode='l2_hpo'", self.prompts()["n_1_0"])
+
+    def test_a_branch_has_one_trial_although_more_are_shown(self) -> None:
+        self.world.scripts = [[*trial("a"), *trial("x")], [act(edit("b"), verify("l1"), verify("l2"), edit("y"), verify("l1"), verify("l2"))]]
+        self.tree(branch_factor=2, max_depth=3)
+        self.assertEqual(sorted(self.world.trained), ["a", "b"])
+        self.assertEqual([node["segment"]["fold_reason"] for node in self.nodes().values()], ["l2_result"] * 2)
+
+    def test_a_retest_is_refused_and_the_branch_goes_on(self) -> None:
+        self.world.scripts = [trial("a"), trial("b"), [act(verify("l2")), *trial("c")], [act(verify("l2", exp_id="exp_1"))] * 3]
+        self.world.by_code = {"a": 0.01, "c": 0.02}
+        self.tree(branch_factor=2, max_turns=4)
+        nodes = self.nodes()
+        self.assertEqual(sorted(self.world.trained), ["a", "b", "c"])
+        self.assertIn("ALREADY_SCORED", nodes["n_2_0"]["segment"]["messages"][3]["content"])
+        self.assertEqual((nodes["n_2_0"]["exp_id"], nodes["n_2_0"]["delta_gain"]), ("exp_2", 0.02))
+
+    def test_a_node_without_a_new_experiment_is_marked(self) -> None:
+        self.world.scripts = [[act(verify("l2", exp_id="exp_0"))], trial("a"), BAD]
+        with mock.patch.object(self.world, "make_l2_verifier", FakeWorld.make_l2_verifier.__get__(self.world)):  # gain 0.01 for anything
+            self.tree(branch_factor=3, max_depth=1)
+        nodes = self.nodes()
+        self.assertIs(nodes["n_1_0"]["is_retest"], True)
+        self.assertNotIn("marginal_gain", nodes["n_1_0"])
+        self.assertFalse(any("is_retest" in nodes[name] for name in ("n_1_1", "n_1_2")))
+        self.assertNotIn("null", self.out.read_text())
+
     def test_failed_l1_is_kept_as_a_node_without_l2(self) -> None:
         self.world.scripts = [BAD, trial("a")]
         self.tree(branch_factor=2, max_depth=1)
@@ -479,6 +538,16 @@ class TestInferenceFunnel(TreeCase):
         self.world.scripts = [[act(verify("l2", exp_id="exp_0"))], [act(edit("a")), RuntimeError("down")], trial("b")]
         self.funnel(eval_top_k=3)
         self.assertEqual((self.world.trained, self.record()["total_l2_runs"]), (["b"], 1))
+
+    def test_a_retest_does_not_wait_for_the_selection(self) -> None:
+        self.world.scripts = [trial("a"), trial("b"), [act(verify("l2")), *trial("c")], [act(verify("l2"), edit("d"), verify("l1"), verify("l2"))]]
+        self.world.by_code = {"a": 0.01, "c": 0.02, "d": 0.03}
+        self.funnel(max_depth=2, candidate_patches=2, eval_top_k=2)
+        self.assertEqual(sorted(self.world.trained), ["a", "b", "c", "d"])
+        nodes = self.nodes()
+        for name in ("n_2_0", "n_2_1"):
+            self.assertIn("ALREADY_SCORED", nodes[name]["segment"]["messages"][3]["content"])
+            self.assertEqual(nodes[name]["segment"]["fold_reason"], "l2_result")
 
     def test_tuning_is_a_candidate(self) -> None:
         tune = [act(verify("l2_hpo", hpo_space={"train.lr": [1e-4, 2e-4]}))]

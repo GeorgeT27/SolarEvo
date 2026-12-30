@@ -491,6 +491,15 @@ def verify_and_run(
                 f"Trial budget exhausted ({ctx.used_trials}/{ctx.max_trials}). Call rollback_or_finish(mode='finish').",
                 failure_tag=FailureTag.BUDGET_EXHAUSTED,
             )
+        if node.delta_gain is not None:
+            tunable = ctx.allow_hpo and ctx.hpo_tuner is not None and not node.hpo_done
+            tuning = ", or verify_and_run(mode='l2_hpo', ...) to tune it" if tunable else ""
+            return _fail(
+                ctx,
+                "ALREADY_SCORED",
+                f"{target_id} already has an L2 score (delta_gain {node.delta_gain:+.4f}); the same code would score the same. "
+                f"No trial was charged. Use apply_patch to create a new version first{tuning}.",
+            )
         if ctx.l2_verifier is None:
             return _fail(ctx, "L2_VERIFIER_NOT_CONFIGURED", "No L2 proxy runner is attached to ToolContext.")
 

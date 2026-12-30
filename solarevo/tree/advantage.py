@@ -1,7 +1,9 @@
 """Advantages of the nodes of rollout trees, for Tree-GRPO / GiGPO. Standard library only.
 
-A leaf is worth its reward, any other node the mean of its children. A node's advantage compares that value with
-all nodes of the batch, and with its siblings, which started from the same prompt.
+A leaf is worth its reward. Any other node is worth its own reward plus a share of what its children add to it on
+average. Trees expand only their best nodes, so failed children must not make those worth less than siblings that were
+never expanded. A node's advantage compares its value with all nodes of the batch, and with its siblings, which started
+from the same prompt.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ Tree = Mapping[str, Any]
 LeafReward = Callable[[Node, Sequence[Node], Tree], float]
 GlobalScope = Literal["all", "depth"]
 LocalSignal = Literal["value", "marginal_gain"]
+ParentBackup = Literal["floored_blend", "child_mean"]
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,8 @@ def compute_tree_advantages(
     local_weight: float = 0.5,
     global_scope: GlobalScope = "all",
     local_signal: LocalSignal = "value",
+    parent_backup: ParentBackup = "floored_blend",
+    child_weight: float = 0.5,
     normalize_std: bool = False,
     allow_compacted: bool = False,
     eps: float = 1e-8,
@@ -98,16 +103,25 @@ def compute_tree_advantages(
         global_scope: Compare with all nodes, or only with those of the same depth.
         local_signal: What siblings are compared by. With "marginal_gain", those without a score are left out of
             the comparison and have no local advantage.
+        parent_backup: Value of a node with children, retests not counted. "floored_blend":
+            ``(1 - child_weight) * own + child_weight * max(own, mean of the children)``, never below its own reward.
+            "child_mean": only the mean, for trees in which every node was expanded.
+        child_weight: From 0 to 1; for "floored_blend".
         normalize_std: Also divide by the standard deviation. Off as in Dr. GRPO, because it favours easy tasks.
         allow_compacted: Accept trees whose model saw shortened tool results, unlike the messages recorded.
 
     Raises:
-        ValueError: A tree of another mode or format, siblings with different prompts, or a broken tree.
+        ValueError: A wrong option, a tree of another mode or format, siblings with different prompts, or a broken tree.
     """
     if global_scope not in get_args(GlobalScope):
         raise ValueError(f"global_scope must be one of {get_args(GlobalScope)}, got {global_scope!r}")
     if local_signal not in get_args(LocalSignal):
         raise ValueError(f"local_signal must be one of {get_args(LocalSignal)}, got {local_signal!r}")
+    if parent_backup not in get_args(ParentBackup):
+        raise ValueError(f"parent_backup must be one of {get_args(ParentBackup)}, got {parent_backup!r}")
+    if not 0.0 <= child_weight <= 1.0:
+        raise ValueError(f"child_weight must be between 0 and 1, got {child_weight!r}")
+    share = child_weight if parent_backup == "floored_blend" else None
 
     nodes: Dict[Tuple[str, str], Node] = {}
     values: Dict[Tuple[str, str], float] = {}
@@ -123,7 +137,7 @@ def compute_tree_advantages(
         excluded += [(tree_id, node["node_id"]) for node in tree["nodes"] if is_truncated(node)]
         valid = [node for node in tree["nodes"] if not is_truncated(node)]
         nodes.update({(tree_id, node["node_id"]): node for node in valid})
-        values.update({(tree_id, name): value for name, value in _values(tree, valid, leaf_reward_fn).items()})
+        values.update({(tree_id, name): value for name, value in _values(tree, valid, leaf_reward_fn, share).items()})
 
     everywhere: Dict[Any, Dict[Tuple[str, str], float]] = {}
     siblings: Dict[Tuple[str, str], Dict[Tuple[str, str], float]] = {}
@@ -169,20 +183,33 @@ def check_tree(tree: Tree, *, allow_compacted: bool) -> None:
         raise ValueError(f"The model of tree {tree.get('tree_id')!r} saw compacted tool results, not those recorded; see allow_compacted")
 
 
-def _values(tree: Tree, valid: Sequence[Node], leaf_reward_fn: LeafReward) -> Dict[str, float]:
+def _values(tree: Tree, valid: Sequence[Node], leaf_reward_fn: LeafReward, child_weight: Optional[float]) -> Dict[str, float]:
+    """Values by node_id. ``child_weight`` None: a node with children is worth their mean, whatever it earned itself."""
     values: Dict[str, float] = {}
     below: Dict[str, List[float]] = {}
     for node in sorted(valid, key=lambda node: -node["depth"]):
         name = node["node_id"]
-        if name in below:
-            value = math.fsum(below[name]) / len(below[name])
+        children = below.get(name)
+        mean = math.fsum(children) / len(children) if children else None
+        if mean is not None and child_weight is None:
+            value = mean
         else:
             value = float(leaf_reward_fn(node, tree_path(tree, name), tree))
             if not math.isfinite(value):
                 raise ValueError(f"The reward of node {name!r} of tree {tree['tree_id']!r} is {value}")
+            if mean is not None and child_weight is not None:
+                value = (1 - child_weight) * value + child_weight * max(value, mean)
         values[name] = value
-        below.setdefault(node["parent_node_id"], []).append(value)
+        if not _is_retest(node):
+            below.setdefault(node["parent_node_id"], []).append(value)
     return values
+
+
+def _is_retest(node: Node) -> bool:
+    """Whether the node ran an inherited version again. Older traces lack the mark but show the parent's exp_id."""
+    if node.get("is_retest"):
+        return True
+    return bool(node.get("exp_id")) and node.get("exp_id") == node.get("parent_exp_id") and node.get("marginal_gain") is None
 
 
 def _net_gain(node: Node) -> Optional[float]:

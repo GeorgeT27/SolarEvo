@@ -1,4 +1,4 @@
-"""Grow one tree of experiments. Every branch is a fork of its parent's environment with exactly one trial.
+"""Grow one tree of experiments. Every branch is a fork of its parent's environment that ends after one trial.
 
 ``rollout_tree`` runs all branches of a level to their end. ``inference_funnel`` stops them right before their
 L2 run and lets only the most promising ones go on. Everything that needs a GPU, a network or a trained model is
@@ -36,6 +36,7 @@ from .schema import ROOT_ID, TreeNode, TreeRecord
 logger = logging.getLogger(__name__)
 
 _L2_MODES = ("l2", "l2_hpo")
+_LAST_TRIAL = "This is the last trial"  # how the note of ResearchContext about it begins
 _UNRELIABLE = {FailureTag.UNCONFIRMED_NOISE.value, FailureTag.BOARD_REGRESSION.value}
 
 VerifierResult = Tuple[bool, Dict[str, Any]]
@@ -220,14 +221,13 @@ class _Tree:
             workspace,
             model_dir=self.manager.mutable_rel,
             diagnoses={"exp_0": baseline.diagnosis} if baseline.diagnosis else {},
-            # Never spent, because the root has no trial. One more than needed, so that the notes for the first
-            # level do not ask for the caution of a last trial.
+            # Never spent, because the root has no trial. A branch counts the levels from its own on; see _open.
             max_trials=self.config.max_depth + 1,
             max_l1_retries=episode.max_l1_retries,
             significance_delta=self.noise.gain,
             l1_verifier=self.l1_verifier,
             allow_hpo=episode.allow_hpo,
-            hpo_trial_cost=1,  # not the setting: a branch has one trial, so a higher cost would rule tuning out
+            hpo_trial_cost=1,  # not the setting: the last level has one trial, so a higher cost would rule tuning out
         )
         self._bind_verifiers(self.root, ctx)
         self.hints = episode.hint_source(self.tree_id)
@@ -323,14 +323,26 @@ class _Tree:
         parent.provider = parent.parent.provider.clone()
 
     def _frozen_context(self, parent: _Branch) -> PromptContext:
+        """What all children of ``parent`` read. A child cannot finish without a trial, so nothing may suggest that."""
         if parent is self.root:
-            return parent.running.current_prompt_context
-        try:
-            assert parent.provider is not None
-            return parent.provider(parent.running.ctx, parent.running.segments)
-        except Exception:
-            logger.exception("%s: the notes for the children failed; their prompts have none", parent.node_id)
-            return PromptContext()
+            context = parent.running.current_prompt_context
+        else:
+            try:
+                assert parent.provider is not None
+                context = parent.provider(parent.running.ctx, parent.running.segments)
+            except Exception:
+                logger.exception("%s: the notes for the children failed; their prompts have none", parent.node_id)
+                context = PromptContext()
+        notes = [note for note in context.notes if not note.startswith(_LAST_TRIAL)]
+        return dataclasses.replace(context, notes=[*notes, self._branch_note(parent)])
+
+    def _branch_note(self, parent: _Branch) -> str:
+        ctx, exp_id = parent.running.ctx, parent.exp_id
+        tunable = ctx.allow_hpo and ctx.hpo_tuner is not None and not parent.experiment.hpo_done
+        tuning = ", or verify_and_run(mode='l2_hpo', ...)" if tunable else ""
+        return (f"Tree branch (depth {parent.depth + 1}/{self.config.max_depth}): propose and verify one new change on top of {exp_id} "
+                f"(apply_patch, then verify_and_run with mode='l1' and mode='l2'{tuning}). Do not call finish right away and do not "
+                f"run {exp_id} again.")
 
     def _parallel(self, work: Callable[[_Branch], None], branches: Sequence[_Branch]) -> None:
         executor = ThreadPoolExecutor(self.config.branch_workers, thread_name_prefix="branch")
@@ -403,7 +415,15 @@ class _Tree:
         branch.workspace = self.manager.fork_workspace(
             parent.workspace, f"{self.tree_id}.{branch.node_id}", snapshot_dir=parent.experiment.snapshot_dir)
         ctx = parent_env.ctx.fork_to(
-            branch.workspace, target_exp_id=parent.exp_id, max_trials=1, l1_verifier=self.l1_verifier, l2_verifier=None, hpo_tuner=None)
+            branch.workspace,
+            target_exp_id=parent.exp_id,
+            # The levels that are left. Shown as the last trial, a branch would shy away from structural changes;
+            # _over ends it after one trial anyway.
+            max_trials=self.config.max_depth - branch.depth + 1,
+            l1_verifier=self.l1_verifier,
+            l2_verifier=None,
+            hpo_tuner=None,
+        )
         self._bind_verifiers(branch, ctx)
         branch.env = parent_env.fork(ctx, prompt_context=parent.frozen, context_provider=lambda _ctx, _segments: PromptContext())
         branch.prompt_hash = prompt_sha256(branch.env.messages)
@@ -430,7 +450,9 @@ class _Tree:
         node = ctx.lineage.get(str(arguments.get("exp_id") or ctx.current_exp_id).strip())
         if node is None or not node.l1_passed:
             return False
-        return arguments["mode"] == "l2" or node.parent_exp_id is None or node.delta_gain is not None
+        if arguments["mode"] == "l2":
+            return node.delta_gain is None  # else ALREADY_SCORED, which the model has to see
+        return node.parent_exp_id is None or node.delta_gain is not None
 
     def _close(self, branch: _Branch, reason: str) -> None:
         """End the trial if it is still running, and describe it. ``reason`` is its fold_reason in that case."""
@@ -452,7 +474,8 @@ class _Tree:
             node.l1_passed, node.delta_gain = experiment.l1_passed, experiment.delta_gain
             node.target_region, node.slice_effect = experiment.target_region, experiment.slice_effect
             node.regression_guard_triggered = node.exp_id in branch.guarded
-            if experiment.delta_gain is not None and node.exp_id not in branch.parent.running.ctx.lineage:
+            node.is_retest = node.exp_id in branch.parent.running.ctx.lineage
+            if experiment.delta_gain is not None and not node.is_retest:
                 node.marginal_gain = experiment.delta_gain - (branch.parent.experiment.delta_gain or 0.0)
         branch.node = node
 

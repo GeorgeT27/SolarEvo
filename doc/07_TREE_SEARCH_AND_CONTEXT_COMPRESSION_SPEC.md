@@ -299,26 +299,33 @@ solarevo/tree/
 
 ## 8. 实现约定
 
-Round 001–004 的最终口径，与前文不一致时以本节为准。标 **[偏离]** 的条目与前文写法不同：Round 001–003 的条目已在各轮回执中说明并随评审合并；Round 004 的条目随本轮提交评审。
+Round 001–006 的最终口径，与前文不一致时以本节为准。标 **[偏离]** 的条目与前文写法不同，已在各轮回执中说明。Round 006 根据真实 E2E 测试修正的条目标 **[R006]**。
 
 ### 8.1 模块 A：上下文压缩（Round 001）
 - **代码大纲**：`build_code_outline` 最多处理 4 个 `.py`、共 900 字符；读取或语法错误的文件静默跳过。默认开启，可用 `--no-include-code-outline` 关闭。`prompt_version` 只对 system prompt 取哈希，不反映大纲开关。
-- **工具 schema**：只缩短 `description`，旧版哈希列入 `sft_export` 的兼容表，历史轨迹仍可导出。
+- **[R006] 大纲排序**：入口文件（首个 `.py`）最先，其次是它用 `from .x import ...` 直接引用的模块（按引用顺序），其余按行数从多到少。入口文件无法解析时保持原顺序。M8 的入口只是薄壳，此前名额会被 `_arrays.py`、`_parquet.py` 占去。
+- **工具 schema**：只缩短 `description`，旧版哈希列入 `sft_export` 的兼容表，历史轨迹仍可导出。Round 006 在 `hpo_space` 的描述中加了一个示例，总长仍不超过 3800 字符。
 - **`compact_tool_history`**：只压缩请求副本，轨迹保留完整消息，并记录 `compact_tool_history: true`。被拒绝的 `read_code` 不折叠。模型当时看到的不是轨迹中的原文，因此优势计算与 DPO 默认拒收，SFT 导出告警。
 
-### 8.2 模块 B：分叉与树搜索（Round 002–003）
-- **驱动方式**：`fork` 返回的环境已开启首段，不能再 `reset`，所以树搜索自行循环 `messages` / `step`，不经过 `OpenAIRunner.run()`。每个分支只有一个 trial，`episode.max_trials`、`episode.hpo_trial_cost` 不生效，`max_turns` 按分支计。
+### 8.2 模块 B：分叉与树搜索（Round 002–003、006）
+- **驱动方式**：`fork` 返回的环境已开启首段，不能再 `reset`，所以树搜索自行循环 `messages` / `step`，不经过 `OpenAIRunner.run()`。每个分支在完成一个 trial 后结束，`episode.max_trials`、`episode.hpo_trial_cost` 不生效，`max_turns` 按分支计。
 - **提示一致**：父节点的 `PromptContext` 在调度线程中只生成一次并冻结，兄弟节点的 `prompt_sha256` 相同。各路径的论文提示状态由 `ResearchContext.clone()` 隔离，知识库本身共享。
+- **[R006] 剩余次数**：提示中的 `Trials remaining` 按剩余层数显示，即 `max_depth - depth + 1`（`max_depth=2` 时第 1 层为 `2/2`，第 2 层为 `1/1`），避免模型把第 1 层当成最后一次机会而不敢改结构。
+- **[R006] 分支约束**：发给子节点的 `notes` 去掉 “This is the last trial...”，末尾加一行，写明当前深度，并要求在父版本上提出并验证一个新改动，不要直接 `finish` 或重测父版本。只有父版本还能调参时，这一行才提到 `l2_hpo`。
+- **[R006] 禁止重复 L2**：`verify_and_run(mode='l2')` 对已有分数的版本返回 `ALREADY_SCORED`，不扣预算，也不训练；单链与树搜索都适用。没有分数的 `exp_0` 不受影响。`inference_funnel` 中这类调用立即执行，不挂起等待择优。
+- **[R006] `is_retest`**：节点的 `exp_id` 若继承自父上下文（没有产生新实验），记 `is_retest: true`；否则不写此键。
 - **配额与 GPU**：一次 L2（含确认种子）与一次 HPO 搜索各计 1，合计不超过 `max_total_l2_runs`。每张卡同时只有一个训练；`gpus` 为空时全树串行训练。
-- **择优**：无代码改动的节点不参与，HPO 节点例外，因为它可能只调训练参数。只调了训练参数的最优节点，`artifacts` 中只有代码，不含这些参数。
+- **择优**：无代码改动的节点不参与，HPO 节点例外，因为它可能只调训练参数。只调了训练参数的最优节点，参数写在模型目录的 `config/configs.yaml` 中，随 `artifacts/exp_<base>/` 一并保留。
 - **[偏离] 漏斗择优**：只做代码去重与 `target_region` / `action_type` 多样性，没有使用“避免重复历史失败假设”。未入选者的 `fold_reason` 为 `not_selected`。
 - **[偏离] 漏斗轨迹**：同一轮中的 L1 与 L2 调用会在 L2 前拆成两轮，不是模型的原样输出，不可用于 RL 或 DPO。
 - **节点标识**：兄弟节点的 `exp_id` 会重复，跨节点一律使用 `(tree_id, node_id)`。
 
-### 8.3 模块 C：优势、偏好对与 SFT（Round 004）
+### 8.3 模块 C：优势、偏好对与 SFT（Round 004、006）
 - **截断节点**：无 `segment`、带 `error`、`failure_tag == BUDGET_EXHAUSTED`（配额或轮数用尽）或 `fold_reason == not_selected` 的节点，不进入优势计算与偏好对。
 - **默认奖励**：`default_leaf_reward(node, path_nodes, tree)` 按 [02_PHASE2_TO_4_ROADMAP.md](02_PHASE2_TO_4_ROADMAP.md) 第 3.2 节计算，常数集中在 `RewardWeights`：`gain_cap=5`、`hpo_cap=2`、`γ=0.65/0.20`、`c_L2=0.05`、`c_hpo=0.1`、`ρ=1.5`、`λ_fail=2`。这些数值是起点，未经训练验证。`λ_fail` 取 2 是因为增益下限为 -1，取 1 会使崩溃优于“跑通但跌分”。
 - **[偏离] 奖励缺项**：不含 `R_align` 与参数量成本，因为树轨迹没有记录相应字段。
+- **[R006] 父节点价值**：默认 `parent_backup="floored_blend"`，`V = (1-α)·R_self + α·max(R_self, 子节点均值)`，`α = child_weight = 0.5`。只有择优节点会被展开，原来的纯子树均值会让赢家因子节点失败而低于未展开的输家。`parent_backup="child_mean"` 保留原算法，供满展开的对称树对照。
+- **[R006] 重测节点**：不计入父节点的子节点均值，自身照常计分。旧轨迹没有 `is_retest`，按“`exp_id` 等于 `parent_exp_id` 且没有 `marginal_gain`”识别。
 - **优势**：`eps` 默认 `1e-8`，方差不超过它时优势为 0。`local_signal="marginal_gain"` 时，没有分数的兄弟不参与组内比较，局部优势为 0，仍由全局优势惩罚。
 - **偏好对**：先取“最优可信 vs 最差已跑 L2”和“最优可信 vs L1 失败”，名额有余再依次补其余节点。`prompt_sha256` 或提示原文不一致的兄弟组跳过并告警。引用论文提示的节点（含祖先提示）在配对前剔除，由次优节点顶替。
 - **`l1_passed == False`** 也包括从未做过 L1 检查就回滚的补丁，按 L1 失败计分。

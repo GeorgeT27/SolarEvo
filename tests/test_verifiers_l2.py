@@ -492,14 +492,19 @@ class TestToolIntegration(FakeWorkspaceCase):
         self.assertEqual(response.failure_tag, "L1_SYNTAX_SHAPE")
         self.assertIn("bad shape", response.error["message"])
 
+        older = self._patch(reg, model_source(shifted(ods_short=4.0)))
+        self.assertTrue(reg.dispatch("verify_and_run", {"mode": "l1"}).ok)
+        self._patch(reg, model_source(BASELINE))
         # The workspace now holds the newer patch: scoring it as the older experiment would be a lie.
-        response = reg.dispatch("verify_and_run", {"mode": "l2", "exp_id": good})
+        response = reg.dispatch("verify_and_run", {"mode": "l2", "exp_id": older})
         self.assertFalse(response.ok)
         self.assertIn("rollback", response.error["message"])
         self.assertEqual(response.failure_tag, "FORMAT_ERR")
         self.assertTrue(reg.dispatch("rollback_or_finish", {
-            "mode": "rollback", "target_exp_id": good, "summary": "back to the good one"}).ok)
-        self.assertTrue(reg.dispatch("verify_and_run", {"mode": "l2"}).ok)
+            "mode": "rollback", "target_exp_id": older, "summary": "back to the older one"}).ok)
+        response = reg.dispatch("verify_and_run", {"mode": "l2"})
+        self.assertTrue(response.ok, response.error)
+        self.assertEqual(ctx.lineage[older].l2_metrics["ods_short"], 84.0)
 
 
 TARGET_REPO = Path(os.environ.get("SOLAREVO_TARGET_REPO", Path(__file__).resolve().parents[2] / "nextgenpvforecast"))

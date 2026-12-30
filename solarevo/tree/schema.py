@@ -29,6 +29,7 @@ class TreeNode:
     slice_effect: Optional[str] = None
     regression_guard_triggered: bool = False
     selected_for_expand: bool = False
+    is_retest: bool = False  # ran a version it inherited instead of a new one; says nothing about the parent
     error: Optional[str] = None
     segment: Optional[Dict[str, Any]] = None  # as in solarevo-trace/1
 
@@ -48,6 +49,7 @@ class TreeNode:
             "slice_effect": self.slice_effect,
             "regression_guard_triggered": self.regression_guard_triggered or None,
             "selected_for_expand": self.selected_for_expand or None,
+            "is_retest": self.is_retest or None,
             "error": self.error,
             "segment": self.segment,
         }

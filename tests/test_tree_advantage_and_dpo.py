@@ -87,7 +87,7 @@ class TestAdvantage(unittest.TestCase):
         tree = make_tree(make_node("n_1_0", 0.01), make_node("n_1_1", 0.0), make_node("n_2_0", 0.01, parent="n_1_0"),
                          make_node("n_2_1", 0.02, parent="n_1_0"), make_node("n_2_2", 0.0, parent="n_1_0"))
         reward = self.rewards(n_1_1=0.0, n_2_0=1.0, n_2_1=5.0, n_2_2=0.0)
-        batch = compute_tree_advantages([tree], leaf_reward_fn=reward)
+        batch = compute_tree_advantages([tree], leaf_reward_fn=reward, parent_backup="child_mean")
         items = {item.node_id: item for item in batch.items}
         self.assertEqual([item.node_id for item in batch.items], ["n_1_0", "n_1_1", "n_2_0", "n_2_1", "n_2_2"])  # the parent only once
         self.assertEqual({item.weight for item in batch.items}, {1.0})
@@ -99,12 +99,54 @@ class TestAdvantage(unittest.TestCase):
             for found, wanted in ((item.value, value), (item.global_advantage, everywhere), (item.local_advantage, local),
                                   (item.advantage, everywhere + 0.5 * local)):
                 self.assertAlmostEqual(found, wanted)
-        by_depth = self.by_id([tree], leaf_reward_fn=reward, global_scope="depth", local_weight=0)
+        by_depth = self.by_id([tree], leaf_reward_fn=reward, parent_backup="child_mean", global_scope="depth", local_weight=0)
         self.assertAlmostEqual(by_depth["n_1_0"].advantage, 1.0)
         self.assertAlmostEqual(by_depth["n_2_1"].advantage, 3.0)
-        scaled = self.by_id([tree], leaf_reward_fn=reward, normalize_std=True)
+        scaled = self.by_id([tree], leaf_reward_fn=reward, parent_backup="child_mean", normalize_std=True)
         self.assertAlmostEqual(scaled["n_1_0"].local_advantage, 1.0, places=6)
         self.assertAlmostEqual(scaled["n_1_0"].global_advantage, 0.4 / 3.44 ** 0.5, places=6)
+
+    def test_a_parent_keeps_what_it_earned_and_shares_in_better_children(self) -> None:
+        def values(**options: Any) -> List[float]:
+            tree = make_tree(make_node("n_1_0", 0.01), make_node("n_1_1", 0.01), make_node("n_2_0", 0.01, parent="n_1_0"),
+                             make_node("n_2_1", 0.01, parent="n_1_0"), make_node("n_2_2", 0.01, parent="n_1_1"))
+            items = self.by_id([tree], leaf_reward_fn=self.rewards(n_1_0=2.0, n_1_1=2.0, n_2_0=3.0, n_2_1=5.0, n_2_2=-2.0), **options)
+            return [items[name].value for name in ("n_1_0", "n_1_1")]
+
+        self.assertEqual(values(), [3.0, 2.0])  # 2 + 0.5 * (4 - 2); a failed child takes nothing away
+        self.assertEqual(values(child_weight=0.25), [2.5, 2.0])
+        self.assertEqual(values(child_weight=0), [2.0, 2.0])
+        self.assertEqual(values(child_weight=1), [4.0, 2.0])
+        self.assertEqual(values(parent_backup="child_mean"), [4.0, -2.0])
+
+    def test_values_are_passed_up_through_several_levels(self) -> None:
+        tree = make_tree(make_node("n_1_0", 0.01), make_node("n_2_0", 0.01, parent="n_1_0"), make_node("n_3_0", 0.01, parent="n_2_0"))
+        items = self.by_id([tree], leaf_reward_fn=self.rewards(n_1_0=0.0, n_2_0=1.0, n_3_0=5.0))
+        self.assertEqual([items[name].value for name in ("n_1_0", "n_2_0", "n_3_0")], [1.5, 3.0, 5.0])
+
+    def test_no_inversion_in_the_tree_of_the_end_to_end_run(self) -> None:
+        """The winner of level 1 was expanded into a retest and a failure, the loser was not expanded."""
+        retest = make_node("n_2_0", parent="n_1_0", total=0.055)
+        retest["exp_id"] = retest["segment"]["exp_id"] = "exp_1"
+        self.assertNotIn("marginal_gain", retest)
+        for mark in ({}, {"is_retest": True}):  # traces from before the mark are recognised by their exp_id
+            tree = make_tree(make_node("n_1_0", 0.055), make_node("n_1_1", 0.0), {**retest, **mark}, l1_failure("n_2_1", parent="n_1_0"))
+            items = self.by_id([tree])
+            self.assertAlmostEqual(items["n_1_0"].value, 4.95)
+            for part in ("advantage", "global_advantage", "local_advantage"):
+                self.assertGreater(getattr(items["n_1_0"], part), 0.0)
+                self.assertLess(getattr(items["n_1_1"], part), 0.0)
+            self.assertEqual(items["n_2_0"].value, -2.0)  # the retest itself is punished
+            self.assertLess(items["n_2_0"].advantage, 0.0)
+
+    def test_retests_do_not_count_for_the_parent(self) -> None:
+        tree = make_tree(make_node("n_1_0", 0.01), make_node("n_2_0", 0.01, parent="n_1_0"),
+                         make_node("n_2_1", parent="n_1_0", is_retest=True), make_node("n_1_1", 0.01),
+                         make_node("n_2_2", parent="n_1_1", is_retest=True))
+        reward = self.rewards(n_1_0=1.0, n_2_0=3.0, n_2_1=9.0, n_1_1=1.0, n_2_2=9.0)
+        for backup, expected in (("floored_blend", 2.0), ("child_mean", 3.0)):
+            items = self.by_id([tree], leaf_reward_fn=reward, parent_backup=backup)
+            self.assertEqual((items["n_1_0"].value, items["n_1_1"].value, items["n_2_1"].value), (expected, 1.0, 9.0))
 
     def test_nodes_are_told_apart_by_tree_and_node(self) -> None:
         trees = [make_tree(make_node("n_1_0", 0.01), make_node("n_1_1", 0.0), tree_id=name) for name in "ab"]
@@ -161,7 +203,8 @@ class TestAdvantage(unittest.TestCase):
         self.assertEqual(len(compute_tree_advantages([make_tree(node, compact_tool_history=True)], allow_compacted=True).items), 1)
         excluded = {**EXCLUDED[1], "prompt_sha256": "x"}
         self.assertEqual(len(compute_tree_advantages([make_tree(node, other, excluded)]).items), 2)
-        for options in ({"global_scope": "tree"}, {"local_signal": "delta"}, {"leaf_reward_fn": lambda *_: float("nan")}):
+        for options in ({"global_scope": "tree"}, {"local_signal": "delta"}, {"leaf_reward_fn": lambda *_: float("nan")},
+                        {"parent_backup": "max"}, {"child_weight": -0.1}, {"child_weight": 1.1}, {"child_weight": float("nan")}):
             with self.subTest(options), self.assertRaises(ValueError):
                 compute_tree_advantages([make_tree(node)], **options)
 
