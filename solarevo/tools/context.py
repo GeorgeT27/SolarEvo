@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import shutil
 import stat
@@ -11,6 +12,13 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
 
 from .protocol import TrajectoryBudget
+
+
+class SnapshotIntegrityError(RuntimeError):
+    """A snapshot is no longer what was stored: only code that ran in a check or a training can have changed it.
+
+    Not a ValueError, which would be reported to the model as a mistake in its arguments: the episode has to end.
+    """
 
 
 @dataclass
@@ -160,6 +168,8 @@ class ToolContext:
                 l1_passed=True,
             )
         }
+        # What each snapshot contained when it was stored. In memory, where code of the model cannot change it.
+        self._snapshot_contents: Dict[str, Dict[str, str]] = {}
         self._snapshot_mutable_area("exp_0")
 
     def fork_to(
@@ -187,6 +197,7 @@ class ToolContext:
         Raises:
             ValueError: The target is unknown or its snapshot is lost, or the child would share a directory
                 with this context. Nothing is written then.
+            SnapshotIntegrityError: A snapshot was changed since it was stored. Nothing is written then.
         """
         target = self.current_exp_id if target_exp_id is None else target_exp_id
         if target not in self.lineage:
@@ -202,6 +213,7 @@ class ToolContext:
         if snapshots_root is not None and Path(snapshots_root).resolve() == self.snapshots_root:
             raise ValueError(f"The child needs a snapshots_root of its own: {snapshots_root}")
 
+        self.verify_snapshots()
         child = ToolContext(
             workspace,
             diagnoses=copy.deepcopy(self.diagnoses),
@@ -227,6 +239,7 @@ class ToolContext:
             node.snapshot_dir = None
             if exp_id in snapshots:
                 node.snapshot_dir = str(shutil.copytree(snapshots[exp_id], child.snapshots_root / exp_id, ignore=_links))
+                child._snapshot_contents[exp_id] = dict(self._snapshot_contents[exp_id])
         restored, message = child.restore_snapshot(target)
         if not restored:
             raise RuntimeError(message)
@@ -338,18 +351,37 @@ class ToolContext:
                 if any(rel.startswith(p.rstrip("/")) for p in self.write_allow_prefixes):
                     _copy_files(item, snap_dir / rel)
 
+        self._snapshot_contents[exp_id] = _contents(snap_dir)
         if exp_id in self.lineage:
             self.lineage[exp_id].snapshot_dir = str(snap_dir)
         return str(snap_dir)
 
+    def verify_snapshots(self, exp_id: Optional[str] = None) -> None:
+        """Raise SnapshotIntegrityError if a snapshot, or that of ``exp_id``, is not what was stored.
+
+        One that is gone as a whole is no error here: it cannot be mistaken for anything, and a restore refuses it.
+        """
+        for name in self.lineage if exp_id is None else (exp_id,):
+            directory = self.lineage[name].snapshot_dir
+            if not directory or not Path(directory).exists():
+                continue
+            stored, found = self._snapshot_contents[name], _contents(Path(directory))
+            if changed := sorted(path for path in stored.keys() | found.keys() if stored.get(path) != found.get(path)):
+                raise SnapshotIntegrityError(
+                    f"The snapshot of {name} was changed after it was stored ({len(changed)} entries, first {changed[0]!r}). It is not used.")
+
     def restore_snapshot(self, target_exp_id: str) -> Tuple[bool, str]:
-        """Restore mutable area to a historical experiment snapshot."""
+        """Restore mutable area to a historical experiment snapshot.
+
+        Raises SnapshotIntegrityError, before anything is changed, if the snapshot is not what was stored.
+        """
         if target_exp_id not in self.lineage:
             return False, f"Unknown target_exp_id '{target_exp_id}'. Available: {list(self.lineage.keys())}"
         snap_path_str = self.lineage[target_exp_id].snapshot_dir
         if not snap_path_str or not Path(snap_path_str).exists():
             return False, f"Snapshot missing for '{target_exp_id}'."
 
+        self.verify_snapshots(target_exp_id)
         snap_dir = Path(snap_path_str)
         # Clear current mutable exp_* directories under forecast_backbones
         fb_root = self.workspace_root / "forecast_backbones"
@@ -374,6 +406,24 @@ class ToolContext:
 def _links(directory: str, names: List[str]) -> List[str]:
     """For ``copytree(ignore=...)``. Snapshots have none, unless model code put one there."""
     return [name for name in names if os.path.islink(os.path.join(directory, name))]
+
+
+def _contents(root: Path) -> Dict[str, str]:
+    """SHA-256 of each file below ``root``, and the kind of everything else, by relative path. Follows no link."""
+    found = {}
+    for directory, names, files in os.walk(root):
+        for name in (*names, *files):
+            path = Path(directory, name)
+            mode = path.lstat().st_mode
+            if stat.S_ISREG(mode):
+                try:
+                    kind = hashlib.sha256(path.read_bytes()).hexdigest()
+                except OSError:
+                    kind = "unreadable"
+            else:
+                kind = "directory" if stat.S_ISDIR(mode) else "link or special file"
+            found[path.relative_to(root).as_posix()] = kind
+    return found
 
 
 def _copy_files(source: Path, target: Path) -> None:

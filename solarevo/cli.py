@@ -10,6 +10,7 @@ Exit codes: 0 success, 1 an episode or check failed, 2 wrong usage, 128 + n stop
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import logging
 import os
@@ -458,22 +459,48 @@ def _read_manifest(name: str, overrides: Mapping[str, Any], check: bool = True) 
     return configs
 
 
+def _prctl(option: int, value: int = 0) -> int:
+    return int(ctypes.CDLL(None, use_errno=True).prctl(option, *map(ctypes.c_ulong, (value, 0, 0, 0))))
+
+
+@contextmanager
+def _closed_to_other_processes() -> Iterator[None]:
+    """Keep processes of the same user, such as model code, out of /proc/<pid>/{environ,mem,fd,...} of this one.
+
+    ``environ`` there shows the variables the process was started with, also those removed since. The kernel gives
+    an undumpable process to root. Programs started from here are not affected, because exec makes them dumpable
+    again. Other systems than Linux have no /proc.
+    """
+    get_dumpable, set_dumpable = 3, 4  # PR_GET_DUMPABLE, PR_SET_DUMPABLE of <linux/prctl.h>
+    if not sys.platform.startswith("linux") or (before := _prctl(get_dumpable)) in (0, 2):  # 2: for root only
+        yield
+        return
+    if _prctl(set_dumpable, 0) != 0:
+        raise ConfigError("Model code could read the API key in /proc, and this system does not let SolarEvo prevent it (prctl failed)")
+    try:
+        yield
+    finally:
+        _prctl(set_dumpable, before)
+
+
 @contextmanager
 def _api_keys(names: Iterable[str], required: bool = True) -> Iterator[Dict[str, str]]:
     """Take the keys out of the environment for the duration of a command.
 
     L1 and L2 run code written by the model in child processes, which inherit the environment, and the
     output of that code ends up in the trace. OPENAI_API_KEY goes too, even if another variable is used.
+    Neither can they read the keys from /proc, see ``_closed_to_other_processes``.
     """
     names = set(names)
     missing = sorted(name for name in names if not os.environ.get(name))
     if missing and required:
         raise ConfigError(f"Environment variable {', '.join(missing)} is not set (a local server accepts any value)")
-    taken = {name: os.environ.pop(name) for name in names | {"OPENAI_API_KEY"} if name in os.environ}
-    try:
-        yield {name: value for name, value in taken.items() if name in names}
-    finally:
-        os.environ.update(taken)
+    with _closed_to_other_processes():
+        taken = {name: os.environ.pop(name) for name in names | {"OPENAI_API_KEY"} if name in os.environ}
+        try:
+            yield {name: value for name, value in taken.items() if name in names}
+        finally:
+            os.environ.update(taken)
 
 
 @contextmanager

@@ -354,11 +354,11 @@ class SolarEvoEnv:
         except (OSError, ValueError) as exc:
             if name == "verify_and_run":
                 raise  # a verifier/infrastructure failure, not the model's mistake
-            return self._format_error("INVALID_FILE_OPERATION", _hide_root(f"{type(exc).__name__}: {exc}", ctx.workspace_root)), None
+            return self._format_error("INVALID_FILE_OPERATION", _hide_roots(f"{type(exc).__name__}: {exc}", ctx)), None
 
-        response.error = _hide_root(response.error, ctx.workspace_root)
+        response.error = _hide_roots(response.error, ctx)
         if name == "verify_and_run":  # the content of a file stays as it is, or a patch would not find it
-            response.result = _hide_root(response.result, ctx.workspace_root)
+            response.result = _hide_roots(response.result, ctx)
         fold_reason = self._advance_trial(name, arguments, response, trial_consumed=ctx.used_trials > trials_used)
         response.trajectory_budget = self._budget()
         _clean_details(response)
@@ -547,6 +547,10 @@ def summarize_error(message: str) -> str:
         return ""
     is_traceback = lines[0].startswith(("Traceback", "... ["))  # "... [" marks a truncated one
     return lines[-1 if is_traceback else 0][:_L1_ERROR_CHARS]
+
+
+def _hide_roots(value: Any, ctx: ToolContext) -> Any:
+    return _hide_root(_hide_root(value, ctx.workspace_root), ctx.snapshots_root)
 
 
 def _hide_root(value: Any, root: Path) -> Any:

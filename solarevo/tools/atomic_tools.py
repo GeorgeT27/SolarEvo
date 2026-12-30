@@ -391,6 +391,7 @@ def _run_hpo(ctx: ToolContext, node: ExperimentNode, space: Optional[Mapping[str
     ctx.l1_retries_used = 0
     child.gain_to_beat = ctx.gain_to_beat(child.exp_id)
     ok_run, info = ctx.hpo_tuner.run(ctx.workspace_root, child, plan)
+    ctx.verify_snapshots()
     if not ok_run:
         ctx.restore_snapshot(node.exp_id)
         ctx.current_exp_id = child.exp_id  # the same code as its parent
@@ -432,8 +433,11 @@ def _check_and_restore(
 
     Model code can write into its own directory. What it leaves there would make L2 refuse the version, whose files
     then differ from its snapshot, or become part of the next version without appearing in any diff.
+
+    Raises SnapshotIntegrityError if it changed a snapshot of any version: then its result is worth nothing.
     """
     outcome = verifier(ctx.workspace_root, node)
+    ctx.verify_snapshots()
     retries = ctx.l1_retries_used
     ctx.restore_snapshot(node.exp_id)
     ctx.l1_retries_used = retries

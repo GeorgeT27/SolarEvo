@@ -29,7 +29,7 @@ from unittest import mock
 from runtime_fixtures import MODEL_REL, act, call, finish, patch, rollback, score_baseline, verify
 
 from solarevo.check_env import PACKAGES
-from solarevo.cli import main
+from solarevo.cli import _api_keys, main
 from solarevo.episode import Components, ConfigError, EpisodeConfig
 from solarevo.runtime import TraceLogger
 from solarevo.runtime.prompts import SYSTEM_PROMPT
@@ -488,6 +488,60 @@ class TestKeySafety(CliCase):
         self.assertEqual(len(self.records()), 1)
         code, out, err = self.cli("batch", "--manifest", self.write("tasks.json", [self.config]))
         self.assertEqual((code, self.leaks(out, err)), (1, []))
+
+
+@unittest.skipUnless(Path("/proc/self/environ").exists(), "needs /proc")
+class TestKeyInProc(unittest.TestCase):
+    """/proc/<pid>/environ keeps what a process was started with, whatever it removes from os.environ later."""
+
+    THIEF = """
+import os
+for name in ("environ", "mem", "maps", "fd"):
+    path = f"/proc/{os.getppid()}/{name}"
+    try:
+        found = os.listdir(path) if name == "fd" else open(path, "rb").read(1 << 20)
+        print(name, "KEY" if name == "environ" and os.environ["REVERSED"].encode()[::-1] in found else "read")
+    except OSError as exc:
+        print(name, type(exc).__name__)
+"""
+    PARENT = """
+import json, os, subprocess, sys, threading
+from solarevo.cli import _api_keys
+def steal():
+    run = subprocess.run([sys.executable, "-c", os.environ["THIEF"]], env={"REVERSED": os.environ["REVERSED"]},
+                         capture_output=True, text=True, check=True)
+    return dict(line.split() for line in run.stdout.splitlines())
+report = {"before": steal()}
+try:
+    with _api_keys(["DEEPSEEK_API_KEY"]) as keys:
+        report.update(key=keys["DEEPSEEK_API_KEY"], inside=steal())
+        thread = threading.Thread(target=lambda: report.update(thread=steal()))
+        thread.start()
+        thread.join()
+        raise KeyboardInterrupt
+except KeyboardInterrupt:
+    pass
+report.update(after=steal(), restored=os.environ["DEEPSEEK_API_KEY"])
+print(json.dumps(report))
+"""
+
+    @unittest.skipIf(os.geteuid() == 0, "root may read any process")
+    def test_a_child_cannot_read_the_key_of_its_parent(self) -> None:
+        env = {**os.environ, "DEEPSEEK_API_KEY": KEY, "REVERSED": KEY[::-1], "THIEF": self.THIEF,
+               "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+        result = subprocess.run([sys.executable, "-c", self.PARENT], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["before"]["environ"], "KEY")  # without the protection, the theft works
+        for moment in ("inside", "thread"):
+            self.assertEqual(report[moment], dict.fromkeys(("environ", "mem", "maps", "fd"), "PermissionError"))
+        self.assertEqual((report["key"], report["restored"], report["after"]), (KEY, KEY, report["before"]))
+
+    def test_without_the_protection_no_command_runs(self) -> None:
+        with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": KEY}), mock.patch("solarevo.cli._prctl", return_value=-1):
+            with self.assertRaisesRegex(ConfigError, "/proc"), _api_keys(["DEEPSEEK_API_KEY"]):
+                self.fail("the command ran")
+            self.assertEqual(os.environ["DEEPSEEK_API_KEY"], KEY)
 
 
 class TestBatch(CliCase):

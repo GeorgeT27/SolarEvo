@@ -220,6 +220,7 @@ class _Tree:
         ctx = ToolContext(
             workspace,
             model_dir=self.manager.mutable_rel,
+            snapshots_root=self.manager.snapshots_root(workspace),
             diagnoses={"exp_0": baseline.diagnosis} if baseline.diagnosis else {},
             # Never spent, because the root has no trial. A branch counts the levels from its own on; see _open.
             max_trials=self.config.max_depth + 1,
@@ -423,6 +424,7 @@ class _Tree:
             l1_verifier=self.l1_verifier,
             l2_verifier=None,
             hpo_tuner=None,
+            snapshots_root=self.manager.snapshots_root(branch.workspace),
         )
         self._bind_verifiers(branch, ctx)
         branch.env = parent_env.fork(ctx, prompt_context=parent.frozen, context_provider=lambda _ctx, _segments: PromptContext())

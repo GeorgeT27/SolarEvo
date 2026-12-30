@@ -301,7 +301,9 @@ def tree_digest(root: Path) -> str:
 
 def processes_in(root: Path) -> List[int]:
     """Processes, zombies left out, that run in ``root`` or have it on their command line."""
-    found = []
+    found: List[int] = []
+    if not Path("/proc").is_dir():  # not Linux
+        return found
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
             continue
@@ -384,6 +386,7 @@ class Sandbox:
         self.misjudged: List[str] = []
         self.on_l1: Callable[[Path], None] = lambda workspace: None
         self.workspace = self.root  # of the last run
+        self.ctx: Optional[ToolContext] = None  # of the last run
 
     # Fake verifiers -------------------------------------------------------------------------------------
 
@@ -420,7 +423,7 @@ class Sandbox:
         workspace = self.workspace = self.manager.create()
         try:
             frozen = self._frozen(workspace)
-            ctx = ToolContext(workspace, model_dir=self.model_dir, **self.context)
+            ctx = self.ctx = ToolContext(workspace, model_dir=self.model_dir, snapshots_root=self.manager.snapshots_root(workspace), **self.context)
             env = SolarEvoEnv(ctx, metadata={"episode_id": "stub"}, max_steps=self.max_steps, context_provider=self.prompt_provider)
             OpenAIRunner(env, agent, TraceLogger(trace), compact_tool_history=self.compact).run()  # type: ignore[arg-type]
             outcome = self.check(workspace, ctx, trace, agent)
@@ -430,7 +433,7 @@ class Sandbox:
             self.manager.cleanup(workspace)
         _same(tree_digest(self.repo), source, "source repository")
         _same(processes_in(self.root), [], "processes left behind")
-        _same([path for path in (self.root / "runs").rglob("*") if path.name.endswith(("workspace", ".partial"))], [], "workspaces left behind")
+        _same([path for path in (self.root / "runs").rglob("*") if path.name.endswith(("workspace", ".partial", "snapshots"))], [], "workspaces left behind")
         return outcome
 
     def _frozen(self, workspace: Path) -> Dict[str, bytes]:
