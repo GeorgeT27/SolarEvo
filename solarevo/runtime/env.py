@@ -19,13 +19,12 @@ from __future__ import annotations
 
 import copy
 import logging
-import os
 import threading
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget, build_code_outline, reward_telemetry
+from solarevo.tools.common import hide_roots
 
 from .messages import compact_json, drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
 from .prompts import BUDGET_USED_UP, NO_TOOL_CALL_NUDGE, SYSTEM_PROMPT, PromptContext, render_lineage_row, render_user_prompt
@@ -354,11 +353,11 @@ class SolarEvoEnv:
         except (OSError, ValueError) as exc:
             if name == "verify_and_run":
                 raise  # a verifier/infrastructure failure, not the model's mistake
-            return self._format_error("INVALID_FILE_OPERATION", _hide_roots(f"{type(exc).__name__}: {exc}", ctx)), None
+            return self._format_error("INVALID_FILE_OPERATION", hide_roots(f"{type(exc).__name__}: {exc}", ctx)), None
 
-        response.error = _hide_roots(response.error, ctx)
+        response.error = hide_roots(response.error, ctx)
         if name == "verify_and_run":  # the content of a file stays as it is, or a patch would not find it
-            response.result = _hide_roots(response.result, ctx)
+            response.result = hide_roots(response.result, ctx)
         fold_reason = self._advance_trial(name, arguments, response, trial_consumed=ctx.used_trials > trials_used)
         response.trajectory_budget = self._budget()
         _clean_details(response)
@@ -547,19 +546,6 @@ def summarize_error(message: str) -> str:
         return ""
     is_traceback = lines[0].startswith(("Traceback", "... ["))  # "... [" marks a truncated one
     return lines[-1 if is_traceback else 0][:_L1_ERROR_CHARS]
-
-
-def _hide_roots(value: Any, ctx: ToolContext) -> Any:
-    return _hide_root(_hide_root(value, ctx.workspace_root), ctx.snapshots_root)
-
-
-def _hide_root(value: Any, root: Path) -> Any:
-    """Make host paths in messages relative to the workspace, which is also how the tools want them."""
-    if isinstance(value, str):
-        return value.replace(f"{root}{os.sep}", "").replace(str(root), ".")
-    if isinstance(value, dict):
-        return {key: _hide_root(item, root) for key, item in value.items()}
-    return [_hide_root(item, root) for item in value] if isinstance(value, (list, tuple)) else value
 
 
 def _clean_details(response: ToolResponse) -> None:

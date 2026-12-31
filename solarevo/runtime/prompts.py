@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from solarevo.tools import ExperimentNode, TrajectoryBudget
-from solarevo.tools.atomic_tools import describe_files
+from solarevo.tools.common import describe_files
 from solarevo.tools.context import CORE_FILES
 from solarevo.tools.protocol import diagnosis_sections
 
