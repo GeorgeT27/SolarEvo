@@ -106,7 +106,7 @@ def _enclosing_names(source: str, lines: List[int]) -> List[str]:
     """Names of the functions and classes that contain any of the (0-based) lines."""
     try:
         tree = ast.parse(source)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # the last two: nested too deeply
         return []
     scopes = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
     return [node.name for node in ast.walk(tree) if isinstance(node, scopes)

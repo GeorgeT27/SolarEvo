@@ -135,10 +135,13 @@ def extractive_digest(paper: Paper, terms: Iterable[str] = ()) -> str:
 def code_signature(snippet: CodeSnippet) -> str:
     """``class Name(args of __init__) -> forward(args)`` of the first class, or the first function."""
     try:
-        tree = ast.parse(snippet.code)
-    except (SyntaxError, ValueError):
+        return _signature(ast.parse(snippet.code))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):  # the last two: nested too deeply to parse or to print
         found = re.search(r"class\s+(\w+)", snippet.code)
         return f"class {found[1]}" if found else ""
+
+
+def _signature(tree: ast.Module) -> str:
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             methods = {item.name: item for item in node.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
