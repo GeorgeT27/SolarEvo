@@ -44,6 +44,11 @@ EXTENDED_LINEAGE_HEADER = "exp_id | parent | action_type | region | hypothesis_b
 _BRIEF_CHARS = 80
 
 
+def with_tool_hints(system_prompt: str, hints: Sequence[str]) -> str:
+    """The system prompt with one line for each optional tool that is offered (``tools.registry.prompt_hints``)."""
+    return system_prompt if not hints else "\n".join([system_prompt.rstrip(), "", "Optional tools:", *(f"- {hint}" for hint in hints), ""])
+
+
 @dataclass(frozen=True)
 class PromptContext:
     """What a context provider adds to the user prompt of the next segment."""
@@ -88,7 +93,9 @@ def render_user_prompt(
     if baseline_diagnosis:
         # Only the summary: the drill-down sections are several times larger and are read on demand.
         sections = diagnosis_sections(baseline_diagnosis)
-        text = "Baseline diagnosis (exp_0):\n" + compact_json(sections["summary"])
+        # The training log is left out, too: it is on request like that of every other version, and prompts stay as they were.
+        summary = {name: value for name, value in sections["summary"].items() if name != "training_log_summary"}
+        text = "Baseline diagnosis (exp_0):\n" + compact_json(summary)
         if len(sections) > 1:
             names = ", ".join(name for name in sections if name != "summary")
             text += f"\nMore detail with get_diagnosis(exp_id='exp_0', section=...): {names}."

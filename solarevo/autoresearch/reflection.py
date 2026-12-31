@@ -7,7 +7,7 @@ from typing import Dict, List, Sequence
 from .roi_ledger import Trial, render_slices
 
 
-def contrast(trials: Sequence[Trial]) -> str:
+def contrast(trials: Sequence[Trial], *, regions: bool = True) -> str:
     """At most two lines; "" if nothing can be compared.
 
     Only trials built on the same version are compared: otherwise the difference is not due to the change.
@@ -24,12 +24,12 @@ def contrast(trials: Sequence[Trial]) -> str:
         best = max(scored, key=lambda sibling: sibling.marginal_gain)
         rest = [sibling for sibling in siblings if sibling is not best]
         worst = min(rest, key=lambda sibling: float("-inf") if sibling.marginal_gain is None else sibling.marginal_gain)
-        return f"Contrast of trials built on {trial.base_exp_id}: {_describe(best)}; {_describe(worst)}."
+        return f"Contrast of trials built on {trial.base_exp_id}: {_describe(best, regions)}; {_describe(worst, regions)}."
     return ""
 
 
-def _describe(trial: Trial) -> str:
-    name = f"{'+'.join(region.value for region in trial.regions) or ('HPO' if trial.kind == 'hpo' else 'unlabelled')} ({trial.exp_id})"
+def _describe(trial: Trial, regions: bool) -> str:
+    name = trial.exp_id if not regions else f"{'+'.join(region.value for region in trial.regions) or ('HPO' if trial.kind == 'hpo' else 'unlabelled')} ({trial.exp_id})"
     if trial.marginal_gain is None:
         return f"{name} failed: {trial.failure or 'no score'}"
     slices = render_slices(trial.slices)

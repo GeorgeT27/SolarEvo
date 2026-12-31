@@ -107,8 +107,8 @@ def undertrained_note(probe: Optional[Mapping[str, Any]]) -> str:
             "learning rate), so the error attribution may reflect that rather than the architecture.")
 
 
-def render_findings(exp_id: str, findings: List[Finding], limit: int = 3) -> str:
-    """Short text for the prompt, "" without findings. The unused inputs are never cut off."""
+def render_findings(exp_id: str, findings: List[Finding], limit: int = 3, *, regions: bool = True) -> str:
+    """Short text for the prompt, "" without findings. The unused inputs are never cut off. ``regions`` adds where a fix usually sits."""
     if not findings:
         return ""
     sized = [finding for finding in findings if finding.ceiling_pct is not None][:limit]
@@ -116,7 +116,8 @@ def render_findings(exp_id: str, findings: List[Finding], limit: int = 3) -> str
     lines = [f"Error attribution of {exp_id} (up to: nRMSE reduction if fully fixed; overlapping):"]
     for finding in shown:
         size = "" if finding.ceiling_pct is None else f" up to {finding.ceiling_pct:.0f}%"
-        lines.append(f"- {finding.symptom.value}{size}: {finding.evidence} -> {'/'.join(region.value for region in finding.regions)}")
+        prior = f" -> {'/'.join(region.value for region in finding.regions)}" if regions else ""
+        lines.append(f"- {finding.symptom.value}{size}: {finding.evidence}{prior}")
     return "\n".join(lines)
 
 

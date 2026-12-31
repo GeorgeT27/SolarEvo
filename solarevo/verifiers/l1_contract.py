@@ -29,6 +29,10 @@ _WORKER = Path(__file__).with_name("_l1_worker.py")
 # own allowance and `timeout_s` starts when the child is about to import the model.
 _STARTUP_TIMEOUT_S = 120.0
 
+# After the verdict the child records the architecture (``ExperimentNode.arch_summary``). That is worth a short wait only.
+_ARCH_TIMEOUT_S = 5.0
+_MAX_ARCH_BYTES = 64_000
+
 # The tools cut messages to the LAST 30 lines / 2400 characters. Headline and traceback are kept
 # below that together, otherwise the actionable first line would be the part that gets lost.
 _HEADLINE_CHARS = 700
@@ -234,12 +238,14 @@ def _run_worker(python: str, workspace: Path, exchange: Path, timeout_s: float) 
         start_new_session=True,
     )
     try:
-        deadline, started = time.monotonic() + _STARTUP_TIMEOUT_S, False
+        deadline, started, judged = time.monotonic() + _STARTUP_TIMEOUT_S, False, False
         while process.poll() is None:
-            if not started and (exchange / "stage").exists():
+            if not judged and (exchange / "result.json").exists():
+                deadline, judged = time.monotonic() + _ARCH_TIMEOUT_S, True
+            if not started and not judged and (exchange / "stage").exists():
                 deadline, started = time.monotonic() + timeout_s, True
             if time.monotonic() >= deadline:
-                return None, started
+                return (0, True) if judged and (exchange / "stage").exists() else (None, started)
             time.sleep(0.02)
         return process.returncode, started or (exchange / "stage").exists()
     finally:
@@ -248,6 +254,17 @@ def _run_worker(python: str, workspace: Path, exchange: Path, timeout_s: float) 
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+def _read_arch(path: Path) -> Dict[str, Any]:
+    """What the child recorded, {} if nothing usable. Who shows it must not rely on its form."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_ARCH_BYTES:
+            return {}
+        arch = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return arch if isinstance(arch, dict) else {}
 
 
 def _failure(tag: str, headline: str, *, trace: str = "", check: str = "", workspace: Path) -> Tuple[bool, Dict[str, Any]]:
@@ -283,6 +300,7 @@ def make_l1_verifier(spec: ContractSpec = PV_UNIFIED_PRESET, *, python_executabl
             stage = _read_text(exchange / "stage")
             stack = _read_text(exchange / "stack.txt")
             result_text = _read_text(exchange / "result.json")
+            arch = _read_arch(exchange / "arch.json")
 
         if not started:
             cause = json.loads(result_text)["setup_error"] if result_text else f"exit code {exit_code}"
@@ -303,6 +321,7 @@ def make_l1_verifier(spec: ContractSpec = PV_UNIFIED_PRESET, *, python_executabl
         result = json.loads(result_text)
         if result["passed"] is True:
             details = result["details"]
+            node.arch_summary = arch
             if spec.config_file and (dead := dead_settings(workspace / "forecast_backbones" / model_dir, node, spec.config_file)):
                 details["warning"] = (f"This patch changes only {', '.join(dead)}, which no code of the model reads: L2 would spend a trial on "
                                       "training the same model again. Change the code, or a setting that it reads, first.")

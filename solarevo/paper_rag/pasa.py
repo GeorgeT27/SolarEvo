@@ -13,6 +13,7 @@ citations; ``meta.items`` keep ``id``, ``title`` and ``arxiv`` for that check an
 from __future__ import annotations
 
 import logging
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Union
@@ -20,15 +21,17 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Union
 from solarevo.autoresearch.regions import Symptom
 from solarevo.autoresearch.research_context import HintCredit
 from solarevo.runtime.external_hints import ExternalHints
+from solarevo.tools.text_search import query_words, rank
 
-from .cards import load_cards
+from .cards import MethodCard, load_cards
 from .crawler import Candidate, CrawlerSettings, OfflineCrawler
-from .digest import DigestWriter, LLMDigester
+from .digest import DigestWriter, LLMDigester, fit_tokens
 from .hints import PaperHints
 from .outcomes import OUTCOME_MODES, OUTCOMES_FILE, TRAINING_SPLITS, Outcome, OutcomeLedger
 from .queries import Query, QueryRewriter, rewritten_queries, rule_queries
 from .schema import PaperError
 from .store import PaperKB, is_paper_kb
+from .textnorm import stems
 
 logger = logging.getLogger(__name__)
 
@@ -142,3 +145,61 @@ def load_hint_source(
         except ValueError as exc:
             raise PaperError(str(exc)) from exc
     return PaperHints(load_cards(directory))
+
+
+class PaperLibrary:
+    """Either kind of library for a model that asks its own questions (``tools.knowledge_tools``).
+
+    Raises CardError if there is no usable library in the directory.
+    """
+
+    _DIGEST_TOKENS, _CODE_TOKENS, _CORE_CHARS = 400, 300, 200
+
+    def __init__(self, directory: Union[str, Path]) -> None:
+        self._kb = PaperKB(directory) if is_paper_kb(directory) else None
+        self._cards: Dict[str, MethodCard] = {} if self._kb else {card.card_id: card for card in load_cards(directory)}
+
+    def close(self) -> None:
+        if self._kb is not None:
+            self._kb.close()
+
+    def search(self, query: str, top_k: int) -> List[Dict[str, Any]]:
+        """Candidates, best first: id, title, the core in a sentence, and the parts that contain words of the query."""
+        parts: List[Dict[str, str]] = []
+        if self._kb is None:
+            cards = list(self._cards.values())
+            chosen = [cards[i] for i, _ in rank(query, [f"{card.title}\n{card.body}" for card in cards])[:top_k]]
+            parts = [{"paper_id": card.card_id, "title": card.title, "method": card.body} for card in chosen]
+        else:
+            try:
+                papers = [self._kb.get(paper_id) for paper_id, _ in self._kb.search(query_words(query), top_k)]
+            except sqlite3.Error as exc:
+                raise PaperError(f"The paper library cannot be searched: {exc}") from exc
+            parts = [{"paper_id": paper.paper_id, "title": paper.title, "abstract": paper.abstract, "method": paper.method_text} for paper in papers if paper]
+        wanted = stems(" ".join(query_words(query)))
+        return [
+            {"paper_id": part["paper_id"], "title": part["title"], "core": _core(part.get("abstract") or part["method"], self._CORE_CHARS),
+             "matched": [name for name in ("title", "abstract", "method") if stems(part.get(name, "")) & wanted] or ["tags"]}
+            for part in parts
+        ]
+
+    def detail(self, paper_id: str) -> Optional[Dict[str, Any]]:
+        if self._kb is None:
+            card = self._cards.get(paper_id)
+            return {"paper_id": card.card_id, "title": card.title, "digest": fit_tokens(card.body, self._DIGEST_TOKENS)} if card else None
+        try:
+            paper = self._kb.get(paper_id)
+            if paper is None:
+                return None
+            digest = DigestWriter(self._kb, max_tokens=self._DIGEST_TOKENS).write(paper, paper.symptoms)
+        except sqlite3.Error as exc:
+            raise PaperError(f"The paper library cannot be read: {exc}") from exc
+        code = {"code": fit_tokens(paper.code_snippets[0].code, self._CODE_TOKENS)} if paper.code_snippets else {}
+        return {"paper_id": paper.paper_id, "title": paper.title, "digest": digest.text, **code}
+
+
+def _core(text: str, limit: int) -> str:
+    """The first sentence that is not a heading."""
+    line = next((line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")), "")
+    sentence = line.split(". ")[0]
+    return sentence if len(sentence) <= limit else sentence[:limit].rsplit(" ", 1)[0] + " ..."

@@ -8,7 +8,6 @@ reached through ``episode.Components``, as in ``run_episode``.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import logging
 import sys
@@ -21,9 +20,9 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, 
 
 from solarevo.autoresearch.research_context import ResearchContext
 from solarevo.autoresearch.roi_ledger import Noise
-from solarevo.episode import POLICIES, Components, EpisodeCancelled, _baseline, _CancellableClient, _diagnosis_module, _GpuPool
+from solarevo.episode import Components, EpisodeCancelled, _baseline, _CancellableClient, _diagnosis_module, _GpuPool
 from solarevo.runtime import SolarEvoEnv, TraceLogger, normalize_assistant_message, prompt_sha256
-from solarevo.runtime.messages import parse_tool_arguments, tools_schema_version
+from solarevo.runtime.messages import parse_tool_arguments
 from solarevo.runtime.prompts import PromptContext
 from solarevo.runtime.runner import compact_messages_for_request
 from solarevo.runtime.trace_logger import mask_secrets
@@ -150,6 +149,10 @@ class _Tree:
     def run(self) -> Dict[str, Any]:
         self._spare_client = self._make_client()  # first: a missing package must not surface after the baseline
         self.model = self._spare_client.model
+        with self.episode.libraries() as self.libraries:
+            return self._run()
+
+    def _run(self) -> Dict[str, Any]:
         artifact = None
         try:
             try:
@@ -230,17 +233,19 @@ class _Tree:
             allow_hpo=episode.allow_hpo,
             hpo_trial_cost=1,  # not the setting: the last level has one trial, so a higher cost would rule tuning out
         )
+        ctx.papers, ctx.experience = self.libraries["papers"], self.libraries["experience"]
+        ctx.store_run_files("exp_0", baseline.extras.get("run_files", {}))
         self._bind_verifiers(self.root, ctx)
-        self.hints = episode.hint_source(self.tree_id)
-        self.root.provider = ResearchContext(noise=self.noise, probe=self.probe, hints=self.hints, notes=episode.policy != "base")
-        self.system_prompt = POLICIES[episode.policy]
+        self.hints = episode.hint_source(self.tree_id) if episode.context_modules.passive_hints else None
+        self.root.provider = ResearchContext(noise=self.noise, probe=self.probe, hints=self.hints, modules=episode.context_modules)
         env = SolarEvoEnv(
             ctx,
-            system_prompt=self.system_prompt,
+            system_prompt=episode.system_prompt,
             # Turns are counted in _step: an environment that ends itself on its last step could not be forked.
             max_steps=sys.maxsize,
             context_provider=self.root.provider,
             include_code_outline=episode.include_code_outline,
+            enabled_tools=episode.enabled_tools,
         )
         env.reset()
         self.root.env = env
@@ -558,16 +563,17 @@ class _Tree:
             if self.funnel
             else {"branch_factor": config.branch_factor, "beam_width": config.beam_width}
         )
+        tools, policy = self.root.running.tools_record(), episode.policy_record()
         record = TreeRecord(
-            tools_schema_version=tools_schema_version(self.root.running.tools),
+            tools_schema_version=tools["tools_schema_version"],
             tree_id=self.tree_id,
             mode=config.mode,
             base_model=episode.base_model,
             station_id=episode.station_id,
             split_group=episode.split_group,
             model=self.model,
-            policy=episode.policy,
-            prompt_version="sha256:" + hashlib.sha256(self.system_prompt.encode("utf-8")).hexdigest()[:16],
+            policy=policy["policy"],
+            prompt_version=policy["prompt_version"],
             significance_delta=round(self.noise.gain, 4),
             max_depth=config.max_depth,
             **self._best_result(),
@@ -577,7 +583,7 @@ class _Tree:
             compact_tool_history=episode.compact_tool_history or None,
             nodes=[branch.node for branch in self.branches if branch.node],
         )
-        TraceLogger(config.tree_path, secrets=self.secrets).write(record.to_dict())
+        TraceLogger(config.tree_path, secrets=self.secrets).write({**record.to_dict(), **tools, **policy})
 
     def _keep_best(self) -> Optional[str]:
         """Move the model code of the best node to ``<runs_root>/<tree_id>/artifacts``, before its workspace is deleted."""

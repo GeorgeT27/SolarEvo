@@ -111,7 +111,11 @@ def episode_to_sft_samples(
 
 
 def current_tools(record: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """The tool schemas of today, which must be able to express every call of the record."""
+    """The tool schemas in the record, if it had optional tools; else those of today, which must be able to express its calls."""
+    if "tools" in record:
+        if tools_schema_version(record["tools"]) != record.get("tools_schema_version"):
+            raise ValueError("The tool schemas in the trace do not match its tools_schema_version.")
+        return list(record["tools"])
     recorded, current = record.get("tools_schema_version"), tools_schema_version(OPENAI_TOOL_SCHEMAS)
     if recorded != current and recorded not in _COMPATIBLE_SCHEMA_VERSIONS:
         raise ValueError(f"Trace used tool schemas {recorded}, current are {current}; pass the original `tools`.")
@@ -147,7 +151,7 @@ def tree_to_episodes(tree: Mapping[str, Any], *, all_winning_branches: bool = Fa
         chosen = [(path[:-1], path[-1:]) for path in paths]
     else:
         chosen = [([], tree_path(tree, tree["best_node_id"]))]
-    shared = {key: value for key, value in tree.items() if key in _EPISODE_KEYS or key == "tools_schema_version"}
+    shared = {key: value for key, value in tree.items() if key in _EPISODE_KEYS or key in ("tools_schema_version", "tools")}
     shared.update(episode_id=tree["tree_id"], n_l2_runs=tree["total_l2_runs"], n_hpo_runs=tree["total_hpo_runs"])  # of the whole tree
     return [
         {

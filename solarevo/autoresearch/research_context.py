@@ -43,6 +43,26 @@ class HintCredit:
     patch_summary: str = ""  # the hypothesis of a trial that gained
 
 
+@dataclass(frozen=True)
+class ContextModules:
+    """Which blocks the prompt of a trial has."""
+
+    include_error_ceiling: bool = True  # how much error could be removed at most, by symptom
+    include_region_prior: bool = True  # adds to it the part of the model where a fix usually sits
+    include_roi_ledger: bool = True  # gains by region, with the region columns of the lineage table and advice for the last trial
+    include_sibling_contrast: bool = True  # the best and the worst trial on the same version, and opposite effects by regime
+    include_hpo_ledger: bool = True
+    passive_hints: bool = True  # papers chosen by symptom, without being asked for
+
+    @classmethod
+    def for_policy(cls, policy: str) -> "ContextModules":
+        if policy == "base":
+            return cls(False, False, False, False, False)
+        if policy == "open":  # facts only: no block that names a part of the model
+            return cls(include_region_prior=False, include_roi_ledger=False, passive_hints=False)
+        return cls()
+
+
 class ResearchContext:
     """Serves one episode at a time; an episode without finished segments starts it afresh.
 
@@ -51,12 +71,15 @@ class ResearchContext:
         hints: Consulted at the start and after a conflict, a saturated region or a loss. Its last answer
             stays in the prompt until there is a new one, because every trial starts with an empty context.
         notes: False leaves out everything but the hints.
+        modules: Which blocks to show; default: all of them.
     """
 
     def __init__(
-        self, *, noise: Noise = Noise(), probe: Optional[Mapping[str, Any]] = None, hints: Optional[HintSource] = None, notes: bool = True
+        self, *, noise: Noise = Noise(), probe: Optional[Mapping[str, Any]] = None, hints: Optional[HintSource] = None, notes: bool = True,
+        modules: ContextModules = ContextModules()
     ) -> None:
-        self._noise, self._probe, self._source, self._notes = noise, probe, hints, notes
+        self._noise, self._probe, self._source, self._notes = noise, probe, hints if modules.passive_hints else None, notes
+        self._modules = modules
         self._start()
 
     def _start(self) -> None:
@@ -90,17 +113,25 @@ class ResearchContext:
         findings = attribute(diagnosis_sections(ctx.diagnoses.get(ctx.current_exp_id, {}))["summary"], probe=self._probe)
         self._update_hints(ctx, trials, findings)
         notes = self._render(ctx, trials, findings) if self._notes else []
-        return PromptContext(notes=notes, external_hints=self._hints, extended_lineage=self._notes)
+        return PromptContext(notes=notes, external_hints=self._hints, extended_lineage=self._notes and self._modules.include_roi_ledger)
 
     def _render(self, ctx: ToolContext, trials: List[Trial], findings: List[Finding]) -> List[str]:
-        notes = [undertrained_note(self._probe), render_findings(ctx.current_exp_id, findings),
-                 render_ledger(build_ledger(trials, self._noise.gain), self._noise.gain), render_hpo(ctx)]
-        conflicts = [trial for trial in trials if trial.conflict]
-        if conflicts:
-            last = conflicts[-1]
-            notes.append(f"structural_conflict ({last.exp_id} vs {last.base_exp_id}): {last.conflict}.")
-        notes.append(contrast(trials))
-        if ctx.budget().remaining_trials == 1:
+        show, notes = self._modules, []
+        if show.include_error_ceiling:
+            notes += [undertrained_note(self._probe), render_findings(ctx.current_exp_id, findings, regions=show.include_region_prior)]
+        if show.include_roi_ledger:
+            notes.append(render_ledger(build_ledger(trials, self._noise.gain), self._noise.gain))
+        if show.include_hpo_ledger:
+            notes.append(render_hpo(ctx))
+        if show.include_sibling_contrast:
+            conflicts = [trial for trial in trials if trial.conflict]
+            if conflicts:
+                last = conflicts[-1]
+                notes.append(f"structural_conflict ({last.exp_id} vs {last.base_exp_id}): {last.conflict}.")
+            notes.append(contrast(trials, regions=show.include_roi_ledger))
+        if ctx.insights:
+            notes.append("\n".join(["Latest insights noted on this branch:", *(f"- {entry['lesson']} ({entry['exp_id']})" for entry in ctx.insights[-2:])]))
+        if show.include_roi_ledger and ctx.budget().remaining_trials == 1:
             best = ctx.best_exp_id()
             notes.append("This is the last trial, and nothing beats exp_0 yet. Use it for a low-risk change, preferably in an unexplored "
                          "region; do not finish without it." if best == "exp_0" else

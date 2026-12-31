@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from .common import fail
 from .context import SCORE_FIELDS, ExperimentNode, HpoSpaceError, ToolContext
 from .protocol import ActionType, FailureTag, ToolResponse, truncate_traceback
+from .train_log import LOG_FILE, STATE_FILE, locate_run_files
 
 
 def _check_python_ast(workspace_root: Path, changed_files: List[str]) -> Optional[str]:
@@ -29,6 +30,11 @@ def _check_python_ast(workspace_root: Path, changed_files: List[str]) -> Optiona
 
 def _tag_of(value: Any, default: FailureTag) -> FailureTag:
     return FailureTag(value) if value in FailureTag._value2member_map_ else default
+
+
+def _record_run_files(node: ExperimentNode, info: Mapping[str, Any]) -> None:
+    files = locate_run_files(info.get("run_dir"), info.get("log_path"))
+    node.train_log_path, node.trainer_state_path = files.get(LOG_FILE), files.get(STATE_FILE)
 
 
 def _record_l2(ctx: ToolContext, node: ExperimentNode, info: Mapping[str, Any]) -> Dict[str, Any]:
@@ -120,6 +126,8 @@ def _run_hpo(ctx: ToolContext, node: ExperimentNode, space: Optional[Mapping[str
     child.gain_to_beat = ctx.gain_to_beat(child.exp_id)
     ok_run, info = ctx.hpo_tuner.run(ctx.workspace_root, child, plan)
     ctx.verify_snapshots()
+    _record_run_files(child, info)
+    child.arch_summary = None  # of whichever setting was checked last
     if not ok_run:
         ctx.restore_snapshot(node.exp_id)
         ctx.current_exp_id = child.exp_id  # the same code as its parent
@@ -154,7 +162,7 @@ def _run_hpo(ctx: ToolContext, node: ExperimentNode, space: Optional[Mapping[str
     )
 
 
-def _check_and_restore(
+def check_and_restore(
     ctx: ToolContext, verifier: Callable[[Path, ExperimentNode], Tuple[bool, Dict[str, Any]]], node: ExperimentNode
 ) -> Tuple[bool, Dict[str, Any]]:
     """Run a verifier on the current version, then put its files back.
@@ -215,7 +223,7 @@ def verify_and_run(
         # 2) Pluggable M6 contract / forward-backward shape / NaN / param-budget verifier
         details: Dict[str, Any] = {"ast_ok": True}
         if ctx.l1_verifier is not None:
-            passed, v_info = _check_and_restore(ctx, ctx.l1_verifier, node)
+            passed, v_info = check_and_restore(ctx, ctx.l1_verifier, node)
             details.update(v_info or {})
             if not passed:
                 node.l1_passed = False
@@ -273,7 +281,8 @@ def verify_and_run(
         ctx.used_trials += 1
         ctx.n_l2_runs += 1
         node.gain_to_beat = ctx.gain_to_beat(target_id)
-        ok_run, l2_info = _check_and_restore(ctx, ctx.l2_verifier, node)
+        ok_run, l2_info = check_and_restore(ctx, ctx.l2_verifier, node)
+        _record_run_files(node, l2_info)
         if not ok_run:
             msg = truncate_traceback(str(l2_info.get("message", "L2 proxy training failed.")))
             tag = _tag_of(l2_info.get("failure_tag"), FailureTag.L1_NAN_BUDGET)

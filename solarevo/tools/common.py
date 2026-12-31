@@ -4,13 +4,49 @@ from __future__ import annotations
 
 import difflib
 import os
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .context import CONFIG_FILE, ToolContext
 from .protocol import FailureTag, ToolResponse
 
 MAX_LISTED_FILES = 40
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """One tool: what the model reads about it, and the function that answers, called as ``handler(ctx, **arguments)``."""
+
+    name: str
+    schema: Dict[str, Any]  # in the format of OpenAI Chat Completions
+    handler: Callable[..., ToolResponse]
+    tier: str = "optional"  # "core": always offered
+    read_only: bool = True  # changes neither the code nor the state of the episode
+    prompt_hint: str = ""  # one line for the system prompt while the tool is offered
+
+    def __post_init__(self) -> None:
+        if self.schema["function"]["name"] != self.name:
+            raise ValueError(f"The schema of the tool '{self.name}' is named '{self.schema['function']['name']}'.")
+        if self.tier not in ("core", "optional"):
+            raise ValueError(f"tier must be 'core' or 'optional', got '{self.tier}'.")
+
+
+def function_schema(name: str, description: str, properties: Dict[str, Any], required: Sequence[str]) -> Dict[str, Any]:
+    parameters = {"type": "object", "additionalProperties": False, "properties": properties, "required": list(required)}
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
+
+
+def clip_lines(lines: Sequence[str], max_lines: int, max_chars: int, line_chars: int = 300) -> List[str]:
+    """The first lines that fit both limits, each cut to ``line_chars``."""
+    kept: List[str] = []
+    for line in lines[:max_lines]:
+        line = line if len(line) <= line_chars else line[:line_chars] + "..."
+        max_chars -= len(line) + 1
+        if max_chars < 0:
+            break
+        kept.append(line)
+    return kept
 
 
 def fail(

@@ -158,6 +158,7 @@ class ContractCheck:
         self.batch = batch
         self.on_stage = on_stage
         self.stage = "import"
+        self.model: Any = None
 
     def enter(self, stage: str) -> None:
         self.stage = stage
@@ -183,6 +184,7 @@ class ContractCheck:
             numpy.random.seed(SEED)
         with self.parameter_ceiling():
             model = model_class(config)
+        self.model = model
         self.check_parameter_count(model)
         self.enter("attributes")
         self.check_attributes(model)
@@ -427,6 +429,69 @@ class ContractCheck:
         self.check_logits(output, "model(batch_dict=...) without labels")
 
 
+# --------------------------------------------------------------------------- architecture
+
+_MAX_DESCRIBED = 60
+
+
+def describe_architecture(model: Any, batch: Batch) -> Dict[str, Any]:
+    """Config, submodules of the first two levels and what flows through them, for ``inspect_model_arch``."""
+    import torch
+    from torch.nn.parameter import is_lazy
+
+    def size(module: Any) -> int:
+        return sum(parameter.numel() for parameter in module.parameters() if not is_lazy(parameter))
+
+    submodules = [(name, module) for name, module in model.named_modules() if name and name.count(".") < 2]
+    flow: Dict[str, List[Any]] = {}  # in the order of the first call: name, class, input, output, calls
+    handles = []
+    for name, module in submodules:
+        def before(module: Any, args: Any, kwargs: Any, name: str = name) -> None:
+            row = flow.setdefault(name, [name, _type_name(module), _shape((args, kwargs)), "?", 0])
+            row[4] += 1
+
+        def after(module: Any, args: Any, output: Any, name: str = name) -> None:
+            flow[name][3] = _shape(output)
+
+        handles += [module.register_forward_pre_hook(before, with_kwargs=True), module.register_forward_hook(after)]
+    try:
+        model.eval()
+        with torch.no_grad():
+            model(batch_dict=copy.deepcopy(batch[0]))
+    finally:
+        for handle in handles:
+            handle.remove()
+    return {
+        "model_class": _type_name(model),
+        "total_params": size(model),
+        "config": _plain_config(getattr(model, "config", None) or getattr(model, "cfg", None)),
+        "modules": [[name, _type_name(module), size(module)] for name, module in submodules[:_MAX_DESCRIBED]],
+        "flow": list(flow.values())[:_MAX_DESCRIBED],
+    }
+
+
+def _shape(value: Any, depth: int = 0) -> str:
+    """The shape of the first tensor in a nested value."""
+    if hasattr(value, "shape") and hasattr(value, "dtype"):
+        return str(list(value.shape))
+    items = value.values() if isinstance(value, Mapping) else value if isinstance(value, (list, tuple)) else ()
+    return next((found for item in items if depth < 4 and (found := _shape(item, depth + 1)) != "?"), "?")
+
+
+def _plain_config(config: Any) -> Dict[str, Any]:
+    """Single values and short lists of a config, one level deep."""
+    def short(value: Any) -> bool:
+        return value is None or isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 80)
+
+    def keep(items: Any) -> Dict[str, Any]:
+        return {str(key): value for key, value in list(items)[:80]
+                if short(value) or (isinstance(value, (list, tuple)) and len(value) <= 6 and all(map(short, value)))}
+
+    if not isinstance(config, Mapping):
+        return {}
+    return {**keep(config.items()), **{str(key): keep(value.items()) for key, value in list(config.items())[:80] if isinstance(value, Mapping)}}
+
+
 # --------------------------------------------------------------------------- result and entry point
 
 
@@ -459,7 +524,10 @@ def _is_out_of_memory(exc: BaseException) -> bool:
 
 def execute(request: Dict[str, Any], batch: Batch, on_stage: Callable[[str], None] = lambda stage: None) -> Dict[str, Any]:
     """Run every check and turn any outcome, including SystemExit, into a JSON-ready result."""
-    check = ContractCheck(request, batch, on_stage)
+    return judge(ContractCheck(request, batch, on_stage))
+
+
+def judge(check: ContractCheck) -> Dict[str, Any]:
     try:
         return {"passed": True, "details": check.run()}
     except ContractError as exc:
@@ -501,9 +569,13 @@ def main() -> None:
         # Shortly before the parent kills us, record where the model hangs; also covers segfaults.
         faulthandler.enable(stack)
         faulthandler.dump_traceback_later(0.8 * request["spec"]["timeout_s"], file=stack)
-        result = execute(request, batch, lambda stage: write("stage", stage))
+        check = ContractCheck(request, batch, lambda stage: write("stage", stage))
+        result = judge(check)
         faulthandler.cancel_dump_traceback_later()
         write("result.json", json.dumps(result))
+        if result["passed"]:  # the verdict is written, so nothing from here on can change it
+            with contextlib.suppress(BaseException):
+                write("arch.json", json.dumps(describe_architecture(check.model, batch), default=str))
         # Skip atexit hooks and non-daemon threads of the model; the verdict is already written.
         os._exit(0)
 

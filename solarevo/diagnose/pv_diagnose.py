@@ -26,6 +26,7 @@ import numpy as np
 
 from solarevo.tools.context import ExperimentNode, ToolContext
 from solarevo.tools.protocol import diagnosis_sections
+from solarevo.tools.train_log import STATE_FILE, locate_run_files, training_log_summary
 
 from ._windows import Table, Windows, load_windows
 
@@ -201,10 +202,12 @@ def make_l2_diagnosis_callback(
             metrics=details.get("metrics"),
             baseline_metrics=baseline_metrics,
             covariates=covariates,
-            trainer_state=_find_trainer_state(details.get("run_dir")),
+            trainer_state=locate_run_files(details.get("run_dir"), None).get(STATE_FILE),
             references={name: ctx.diagnoses[name] for name in names},
             config=config,
         )
+        if log := training_log_summary(details.get("run_dir"), details.get("log_path")):
+            ctx.diagnoses[node.exp_id]["summary"]["training_log_summary"] = log
         seeds = {name: details[name] for name in ("seed_scores", "seed_mean", "seed_std", "confirmed_multi_seed") if name in details}
         if "confirmed_multi_seed" in seeds:  # the scores are the mean of these runs, everything else is from the first
             for name in ("seed_mean", "seed_std"):
@@ -590,16 +593,6 @@ def _training_dynamics(state: Optional[TrainerState]) -> Optional[Dict[str, Any]
 
 def _loss(value: float) -> float:
     return float(f"{value:.4g}")  # losses have no fixed scale
-
-
-def _find_trainer_state(run_dir: Optional[str]) -> Optional[Path]:
-    """The last checkpoint's state: it holds the whole history."""
-
-    def step(path: Path) -> int:
-        number = path.parent.name.rpartition("-")[2]
-        return int(number) if number.isdigit() else -1
-
-    return max(Path(run_dir, "train").rglob("trainer_state.json"), key=step, default=None) if run_dir else None
 
 
 # -- layer 2 ---------------------------------------------------------------------------------------

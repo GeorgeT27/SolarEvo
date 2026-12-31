@@ -31,6 +31,7 @@ from solarevo.paper_rag.queries import rule_queries
 from solarevo.paper_rag.store import PaperKB, build_kb, is_paper_kb
 from solarevo.runtime.sft_export import HINT_LEAK_MODES, REASONING_MODES, add_export_arguments, convert_trace_file, export_options
 from solarevo.runtime.trace_logger import mask_secrets
+from solarevo.tools.registry import OPTIONAL_TOOLS
 from solarevo.tree import TreeSearchConfig, run_tree
 from solarevo.tree.dpo_export import check_options, convert_tree_file
 from solarevo.verifiers.l2_calibration import CalibrationConfig, CalibrationError, calibrate, summary, with_overrides
@@ -154,7 +155,17 @@ def _add_episode_options(parser: argparse.ArgumentParser) -> None:
     options.add_argument("--api-key-env", help="variable that holds the API key (default: OPENAI_API_KEY)")
     options.add_argument("--reasoning-field", help="field that returns earlier reasoning: reasoning_content (DeepSeek), reasoning (vLLM), none")
     options.add_argument("--max-trials", type=int)
-    options.add_argument("--policy", choices=list(POLICIES), help="dual_track (default), or base for the plain prompt")
+    options.add_argument("--policy", choices=list(POLICIES), help="dual_track (default), base for the plain prompt, or open for facts without advice")
+    options.add_argument("--enabled-tools", help=f"optional tools to offer, comma-separated: {', '.join(OPTIONAL_TOOLS)}")
+    options.add_argument("--experience-kb", help="lessons for search_experience (default: built-in priors only)")
+    options.add_argument("--experience-domain", help="subdirectory of its priors/ and empiricals/ (default: pv)")
+    for name, text in (("--include-error-ceiling", "how much error could be removed, by symptom"),
+                       ("--include-region-prior", "where a fix usually sits, behind each of these"),
+                       ("--include-roi-ledger", "gains by region of the model"),
+                       ("--include-sibling-contrast", "best against worst trial on the same version"),
+                       ("--include-hpo-ledger", "which versions were tuned"),
+                       ("--passive-hints", "papers of --paper-kb chosen by symptom")):
+        options.add_argument(name, action=argparse.BooleanOptionalAction, help=f"in the prompts: {text} (default: as the policy has it)")
     options.add_argument("--include-code-outline", action=argparse.BooleanOptionalAction,
                          help="list the classes and functions of the model code in each prompt (default: yes)")
     options.add_argument("--compact-tool-history", action=argparse.BooleanOptionalAction,

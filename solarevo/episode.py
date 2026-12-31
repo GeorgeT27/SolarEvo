@@ -19,16 +19,20 @@ from types import ModuleType
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, get_args, get_type_hints
 
 from solarevo.autoresearch.noise import estimate_noise
-from solarevo.autoresearch.policy_prompts import DUAL_TRACK_PROMPT
-from solarevo.autoresearch.research_context import HintSource, ResearchContext
+from solarevo.autoresearch.policy_prompts import DUAL_TRACK_PROMPT, OPEN_PROMPT
+from solarevo.autoresearch.research_context import ContextModules, HintSource, ResearchContext
 from solarevo.autoresearch.roi_ledger import Noise
 from solarevo.paper_rag import OUTCOME_MODES, CardError, MethodCard, is_paper_kb, load_cards, load_hint_source
+from solarevo.paper_rag.pasa import PaperLibrary
 from solarevo.runtime import SolarEvoEnv, TraceLogger
 from solarevo.runtime.llm_client import OpenAIChatClient
-from solarevo.runtime.prompts import SYSTEM_PROMPT
+from solarevo.runtime.prompts import SYSTEM_PROMPT, with_tool_hints
 from solarevo.runtime.runner import OpenAIRunner
 from solarevo.tools import ToolContext, reward_telemetry
 from solarevo.tools.context import HpoTuner, L1VerifierFn, L2VerifierFn, SnapshotIntegrityError
+from solarevo.tools.experience import ExperienceError, ExperienceStore
+from solarevo.tools.registry import prompt_hints
+from solarevo.tools.train_log import LOG_FILE, STATE_FILE, locate_run_files, portable, training_log_summary
 from solarevo.verifiers.l1_contract import make_l1_verifier
 from solarevo.verifiers.l2_hpo_runner import L2HpoTuner
 from solarevo.verifiers.l2_proxy_runner import L2ProxyConfig, L2RunResult, make_l2_verifier, run_l2_proxy
@@ -36,7 +40,8 @@ from solarevo.verifiers.workspace import BaselineCache, BaselineEntry, Workspace
 
 logger = logging.getLogger(__name__)
 
-POLICIES = {"dual_track": DUAL_TRACK_PROMPT, "base": SYSTEM_PROMPT}
+POLICIES = {"dual_track": DUAL_TRACK_PROMPT, "base": SYSTEM_PROMPT, "open": OPEN_PROMPT}
+_PAPER_TOOLS = {"search_papers", "read_paper_detail"}
 
 
 class ConfigError(ValueError):
@@ -72,7 +77,16 @@ class EpisodeConfig:
     max_l1_retries: int = 3
     max_turns: int = 60
 
-    policy: str = "dual_track"  # "base" is the plain prompt without ledger and attribution, for comparison
+    policy: str = "dual_track"  # "base": plain prompt without ledger and attribution, for comparison; "open": facts without advice
+    enabled_tools: Tuple[str, ...] = ()  # optional tools to offer, see solarevo.tools.registry.OPTIONAL_TOOLS
+    experience_kb: Optional[str] = None  # directory for search_experience, see solarevo.tools.experience; None: built-in priors
+    experience_domain: str = "pv"
+    include_error_ceiling: Optional[bool] = None  # blocks of the prompts, see ContextModules; None: as the policy has it
+    include_region_prior: Optional[bool] = None
+    include_roi_ledger: Optional[bool] = None
+    include_sibling_contrast: Optional[bool] = None
+    include_hpo_ledger: Optional[bool] = None
+    passive_hints: Optional[bool] = None
     include_code_outline: bool = True  # classes and functions of the model code with their lines, in each prompt
     compact_tool_history: bool = False  # shorten old tool results in the requests; for inference with a small context only
     paper_kb: Optional[str] = None  # directory of paper cards, or an offline PaSa knowledge base (with papers.sqlite)
@@ -141,6 +155,14 @@ class EpisodeConfig:
             raise ConfigError("significance_delta must not be negative")
         if self.paper_outcomes not in OUTCOME_MODES:
             raise ConfigError(f"paper_outcomes must be one of {', '.join(OUTCOME_MODES)}")
+        try:
+            prompt_hints(self.enabled_tools)
+        except ValueError as exc:
+            raise ConfigError(f"enabled_tools: {exc}") from exc
+        if _PAPER_TOOLS & set(self.enabled_tools) and not self.paper_kb:
+            raise ConfigError("enabled_tools: the paper tools need a paper_kb")
+        with self.libraries():
+            pass
         source = self.hint_source()
         if callable(getattr(source, "close", None)):
             source.close()  # type: ignore[union-attr]
@@ -171,6 +193,38 @@ class EpisodeConfig:
         except CardError as exc:
             raise ConfigError(f"paper_kb: {exc}") from exc
 
+    @property
+    def system_prompt(self) -> str:
+        return with_tool_hints(POLICIES[self.policy], prompt_hints(self.enabled_tools))
+
+    @property
+    def context_modules(self) -> ContextModules:
+        given = {name: value for name in ContextModules.__dataclass_fields__ if (value := getattr(self, name)) is not None}
+        return dataclasses.replace(ContextModules.for_policy(self.policy), **given)
+
+    @contextmanager
+    def libraries(self) -> Iterator[Dict[str, Any]]:
+        """What the optional tools search, as attributes for a ToolContext."""
+        try:
+            experience = ExperienceStore(self.experience_kb, self.experience_domain)
+        except ExperienceError as exc:
+            raise ConfigError(f"experience_kb: {exc}") from exc
+        try:
+            papers = PaperLibrary(self.paper_kb) if self.paper_kb and _PAPER_TOOLS & set(self.enabled_tools) else None
+        except CardError as exc:
+            raise ConfigError(f"paper_kb: {exc}") from exc
+        try:
+            yield {"experience": experience, "papers": papers}
+        finally:
+            if papers is not None:
+                papers.close()
+
+    def policy_record(self) -> Dict[str, Any]:
+        """For the trace: the policy, and the blocks of the prompts where they are not those of the policy."""
+        modules = self.context_modules
+        changed = {} if modules == ContextModules.for_policy(self.policy) else {"context_modules": vars(modules).copy()}
+        return {"policy": self.policy, "prompt_version": "sha256:" + hashlib.sha256(self.system_prompt.encode("utf-8")).hexdigest()[:16], **changed}
+
     def workspace_manager(self) -> WorkspaceManager:
         return WorkspaceManager(self.target_repo, self.runs_root, self.base_model, keep_mutable=self.keep_mutable)
 
@@ -190,12 +244,17 @@ class EpisodeConfig:
         )
 
 
-_PATHS = {"target_repo", "train_dir", "valid_dir", "runs_root", "trace_out", "cache_dir", "paper_kb"}
+_PATHS = {"target_repo", "train_dir", "valid_dir", "runs_root", "trace_out", "cache_dir", "paper_kb", "experience_kb"}
 
 
 def _cast(name: str, hint: Any, value: Any) -> Any:
     kinds = [kind for kind in (get_args(hint) if type(None) in get_args(hint) else (hint,)) if kind is not type(None)]
     kind = kinds[0]
+    if getattr(kind, "__origin__", None) is tuple:
+        items = [item.strip() for item in value.split(",") if item.strip()] if isinstance(value, str) else value
+        if not isinstance(items, (list, tuple)) or not all(isinstance(item, str) for item in items):
+            raise ConfigError(f"{name} must be a list of names, got {value!r}")
+        return tuple(items)
     if kind is bool or getattr(kind, "__origin__", None) is dict:
         expected = bool if kind is bool else Mapping
         if not isinstance(value, expected):
@@ -291,7 +350,7 @@ def run_episode(
     l2_config = config.l2_config()
     diagnosis = _diagnosis_module()
 
-    with manager.session(config.episode_id) as workspace:
+    with config.libraries() as libraries, manager.session(config.episode_id) as workspace:
         episode_id = workspace.parent.name
         if stop.is_set():
             raise EpisodeCancelled("The batch was interrupted")
@@ -314,6 +373,8 @@ def run_episode(
             allow_hpo=config.allow_hpo,
             hpo_trial_cost=config.hpo_trial_cost,
         )
+        ctx.papers, ctx.experience = libraries["papers"], libraries["experience"]
+        ctx.store_run_files("exp_0", baseline.extras.get("run_files", {}))
         callback = diagnosis.make_l2_diagnosis_callback(ctx, covariates=config.valid_dir) if diagnosis else None
         ctx.l2_verifier = components.make_l2_verifier(
             l2_config, baseline.metrics, on_l2_complete=callback, pre_run_check=manager.verify_frozen
@@ -322,20 +383,18 @@ def run_episode(
             ctx.hpo_tuner = components.make_hpo_tuner(
                 config, l2_config, baseline.metrics, l1_verifier=l1_verifier, on_l2_complete=callback, pre_run_check=manager.verify_frozen
             )
-        system_prompt = POLICIES[config.policy]
         metadata = {
             "episode_id": episode_id,
             "base_model": config.base_model,
             "station_id": config.station_id,
             "split_group": config.split_group,
-            "policy": config.policy,
-            "prompt_version": "sha256:" + hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16],
+            **config.policy_record(),
             "significance_delta": round(noise.gain, 4),
         }
-        hints = config.hint_source(episode_id)
-        context = ResearchContext(noise=noise, probe=baseline.extras.get("probe"), hints=hints, notes=config.policy != "base")
-        env = SolarEvoEnv(ctx, metadata=metadata, system_prompt=system_prompt, max_steps=config.max_turns, context_provider=context,
-                          include_code_outline=config.include_code_outline)
+        hints = config.hint_source(episode_id) if config.context_modules.passive_hints else None
+        context = ResearchContext(noise=noise, probe=baseline.extras.get("probe"), hints=hints, modules=config.context_modules)
+        env = SolarEvoEnv(ctx, metadata=metadata, system_prompt=config.system_prompt, max_steps=config.max_turns, context_provider=context,
+                          include_code_outline=config.include_code_outline, enabled_tools=config.enabled_tools)
         try:
             record = OpenAIRunner(env, client, trace, compact_tool_history=config.compact_tool_history).run()
             _settle_hints(context, ctx, env, episode_id)
@@ -417,7 +476,12 @@ def _baseline(
         logger.info("%s: no cached baseline, training exp_0 with %d seed(s)", workspace.parent.name, seeds)
         run = components.run_baseline(workspace, l2_config).raise_for_failure()
         bundle = diagnose(run)
+        if bundle and (log := training_log_summary(run.run_dir, run.log_path)):
+            bundle["summary"]["training_log_summary"] = log
         extras: Dict[str, Any] = {}
+        found = locate_run_files(run.run_dir, run.log_path)
+        if files := portable(found.get(LOG_FILE), found.get(STATE_FILE)):  # paths of this workspace mean nothing to a later episode
+            extras["run_files"] = {name: text.replace(f"{workspace}/", "") for name, text in files.items()}
         if config.enable_sensitivity_probe:
             try:
                 extras["probe"] = components.run_probe(workspace, run, l2_config)

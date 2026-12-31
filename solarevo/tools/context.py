@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
+import json
 import os
 import shutil
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple
 
+from .experience import ExperienceStore
 from .protocol import TrajectoryBudget
+from .train_log import LOG_FILE, STATE_FILE, portable
 
 
 class SnapshotIntegrityError(RuntimeError):
@@ -49,6 +53,11 @@ class ExperimentNode:
     hpo_trials_used: Optional[int] = None
     hpo_best_params: Optional[Dict[str, Any]] = None
 
+    # What the runs of this version left behind, for the tools that inspect it. The paths are never shown to the model.
+    train_log_path: Optional[str] = None
+    trainer_state_path: Optional[str] = None
+    arch_summary: Optional[Dict[str, Any]] = None  # recorded by the L1 child process; {} if it could not be
+
     def telemetry(self) -> Dict[str, Any]:
         """The record of how this version was made and scored, for the trace. Has no null values."""
         names = ("trial_kind", *SCORE_FIELDS, *HPO_FIELDS)
@@ -61,7 +70,7 @@ HPO_FIELDS = ("hpo_trials_used", "hpo_best_params")
 
 CONFIG_FILE = "config/configs.yaml"
 CORE_FILES = ("transformer_models.py", CONFIG_FILE)
-_MAX_LISTED_BYTES = 1_000_000  # no source file is larger; reading one would only cost memory
+MAX_LISTED_BYTES = 1_000_000  # no source file is larger; reading one would only cost memory
 
 
 class HpoSpaceError(ValueError):
@@ -77,6 +86,14 @@ class HpoTuner(Protocol):
     def run(self, workspace_root: Path, node: ExperimentNode, plan: Any) -> Tuple[bool, Dict[str, Any]]:
         """Search and leave the winner's config in the workspace. ``node`` is the new experiment; the result is
         that of an L2VerifierFn plus HPO_FIELDS and ``hpo_trials``."""
+
+
+class PaperSource(Protocol):
+    """A library of papers to search (``paper_rag.pasa.PaperLibrary``)."""
+
+    def search(self, query: str, top_k: int) -> List[Dict[str, Any]]: ...
+
+    def detail(self, paper_id: str) -> Optional[Dict[str, Any]]: ...
 
 
 # Callable signatures for pluggable L1 / L2 / L3 verifiers
@@ -156,6 +173,11 @@ class ToolContext:
         self.final_exp_id: Optional[str] = None
         self.final_summary: Optional[str] = None
 
+        # For the optional tools. The libraries are read-only and shared with forks; the insights belong to this branch.
+        self.papers: Optional[PaperSource] = None
+        self.experience: Optional[ExperienceStore] = None  # None: the built-in priors
+        self.insights: List[Dict[str, Any]] = []
+
         # Initialize root baseline node exp_0
         self._exp_counter = 0
         self.current_exp_id = "exp_0"
@@ -185,8 +207,8 @@ class ToolContext:
     ) -> "ToolContext":
         """A context for a branch that starts at ``target_exp_id`` (default: the current version).
 
-        The child has its own copies of the lineage, the diagnoses and all snapshots, so it can roll back to any
-        ancestor even after this workspace is gone. The model code in ``new_workspace`` (see
+        The child has its own copies of the lineage, the diagnoses, the insights, the training logs and all snapshots, so
+        it can roll back to any ancestor even after this workspace is gone. The model code in ``new_workspace`` (see
         ``WorkspaceManager.fork_workspace``) is set to the target. Counters start at 0; new experiments are
         numbered on from this context.
 
@@ -240,10 +262,45 @@ class ToolContext:
             if exp_id in snapshots:
                 node.snapshot_dir = str(shutil.copytree(snapshots[exp_id], child.snapshots_root / exp_id, ignore=_links))
                 child._snapshot_contents[exp_id] = dict(self._snapshot_contents[exp_id])
+            child._keep_run_files(node)
+        child.papers, child.experience = self.papers, self.experience
+        child.insights = copy.deepcopy(self.insights)
+        child._write_insights()
         restored, message = child.restore_snapshot(target)
         if not restored:
             raise RuntimeError(message)
         return child
+
+    def _keep_run_files(self, node: ExperimentNode) -> None:
+        """Copy what the log tools read of the node's log and trainer state to this context."""
+        files = portable(node.train_log_path, node.trainer_state_path)
+        node.train_log_path = node.trainer_state_path = None
+        self.store_run_files(node.exp_id, files)
+
+    def store_run_files(self, exp_id: str, files: Mapping[str, str]) -> None:
+        """Give a version a log and a trainer state, by file name, that were kept elsewhere."""
+        directory, node = self.snapshots_root / "logs" / exp_id, self.lineage[exp_id]
+        for name, attribute in ((LOG_FILE, "train_log_path"), (STATE_FILE, "trainer_state_path")):
+            if name in files:
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / name).write_text(files[name], encoding="utf-8")
+                setattr(node, attribute, str(directory / name))
+
+    def add_insight(self, lesson: str, tags: Sequence[str] = ()) -> Dict[str, Any]:
+        """Note a lesson for the rest of this branch. Forks start with a copy of the list."""
+        entry = {"id": f"insight_{len(self.insights) + 1}", "lesson": lesson, "applicability": f"this branch, noted at {self.current_exp_id}",
+                 "limitations": "the model's own note, not verified", "tags": list(tags), "exp_id": self.current_exp_id}
+        self.insights.append(entry)
+        self._write_insights()
+        return entry
+
+    def _write_insights(self) -> None:
+        """A copy for people to read. The list in memory counts, because code of the model could change the file."""
+        if self.insights:
+            path = self.snapshots_root / "insights" / "insights.jsonl"
+            with contextlib.suppress(OSError):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in self.insights), encoding="utf-8")
 
     def budget(self) -> TrajectoryBudget:
         return TrajectoryBudget(
@@ -295,7 +352,7 @@ class ToolContext:
                     continue
                 try:
                     info = path.lstat()
-                    if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_LISTED_BYTES:
+                    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_LISTED_BYTES:
                         continue
                     lines = len(path.read_bytes().decode("utf-8", errors="replace").splitlines())
                 except OSError:
@@ -369,6 +426,17 @@ class ToolContext:
             if changed := sorted(path for path in stored.keys() | found.keys() if stored.get(path) != found.get(path)):
                 raise SnapshotIntegrityError(
                     f"The snapshot of {name} was changed after it was stored ({len(changed)} entries, first {changed[0]!r}). It is not used.")
+
+    def snapshot_files(self, exp_id: str) -> Optional[Dict[str, Tuple[str, Path]]]:
+        """SHA-256 and place of each file of a snapshot by relative path; None if the snapshot is gone.
+
+        Raises SnapshotIntegrityError if it is not what was stored.
+        """
+        directory = self.lineage[exp_id].snapshot_dir
+        if not directory or not Path(directory).is_dir():
+            return None
+        self.verify_snapshots(exp_id)
+        return {path: (kind, Path(directory, path)) for path, kind in self._snapshot_contents[exp_id].items() if len(kind) == 64}
 
     def restore_snapshot(self, target_exp_id: str) -> Tuple[bool, str]:
         """Restore mutable area to a historical experiment snapshot.

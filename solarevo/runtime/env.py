@@ -21,9 +21,19 @@ import copy
 import logging
 import threading
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from solarevo.tools import FailureTag, ToolContext, ToolRegistry, ToolResponse, TrajectoryBudget, build_code_outline, reward_telemetry
+from solarevo.tools import (
+    OPENAI_TOOL_SCHEMAS,
+    FailureTag,
+    ToolContext,
+    ToolRegistry,
+    ToolResponse,
+    ToolSpec,
+    TrajectoryBudget,
+    build_code_outline,
+    reward_telemetry,
+)
 from solarevo.tools.common import hide_roots
 
 from .messages import compact_json, drop_nulls, normalize_assistant_message, parse_tool_arguments, tools_schema_version
@@ -37,7 +47,7 @@ _TERMINAL_FOLDS = {"finish", "trial_budget_exhausted", "no_tool_call", "max_step
 _L1_FAILURE_CODES = {"AST_SYNTAX_ERROR", "L1_CONTRACT_FAILED", "L1_RETRY_LIMIT_REACHED"}
 _L1_ERROR_CHARS = 300
 _HIDDEN_DETAILS = {"message", "failure_tag", "run_dir", "log_path"}
-_JSON_TYPES = {"string": str, "integer": int, "object": dict}
+_JSON_TYPES = {"string": str, "integer": int, "object": dict, "array": list}
 
 StepResult = Tuple[List[Dict[str, Any]], Optional["FoldedSegment"], bool, Dict[str, Any]]
 
@@ -94,6 +104,8 @@ class SolarEvoEnv:
         context_provider: Called with the segments so far before each prompt; adds notes and hints to it. If
             it fails, the error is logged and the prompt goes out without them.
         include_code_outline: List the classes and functions of the model code with their lines in each prompt.
+        enabled_tools: Optional tools to offer beside the five core ones (``solarevo.tools.registry.OPTIONAL_TOOLS``). The
+            system prompt is taken as given; see ``prompts.with_tool_hints``.
     """
 
     def __init__(
@@ -106,6 +118,7 @@ class SolarEvoEnv:
         max_no_tool_turns: int = 3,
         context_provider: Optional[ContextProvider] = None,
         include_code_outline: bool = True,
+        enabled_tools: Iterable[Union[str, ToolSpec]] = (),
     ) -> None:
         self._context = context
         self.metadata = dict(metadata or {})
@@ -115,6 +128,7 @@ class SolarEvoEnv:
         self._context_provider = context_provider
         self._provider_lock = threading.Lock()  # shared with the forks that share the provider
         self._include_code_outline = include_code_outline
+        self._enabled_tools = tuple(enabled_tools)
         self._ctx: Optional[ToolContext] = None
         self._done = True
 
@@ -172,6 +186,7 @@ class SolarEvoEnv:
             max_no_tool_turns=self.max_no_tool_turns,
             context_provider=self._context_provider if context_provider is None else context_provider,
             include_code_outline=self._include_code_outline,
+            enabled_tools=self._enabled_tools,
         )
         if context_provider is None:
             child._provider_lock = self._provider_lock
@@ -189,7 +204,7 @@ class SolarEvoEnv:
 
     def _start(self) -> None:
         """The state of an episode before its first segment."""
-        self._registry = ToolRegistry(self.ctx)
+        self._registry = ToolRegistry(self.ctx, self._enabled_tools)
         self._param_types = {
             item["function"]["name"]: {
                 key: spec.get("type") for key, spec in item["function"]["parameters"]["properties"].items()
@@ -287,13 +302,19 @@ class SolarEvoEnv:
             {
                 "trace_schema_version": TRACE_SCHEMA_VERSION,
                 **self.metadata,
-                "tools_schema_version": tools_schema_version(self.tools),
+                **self.tools_record(),
                 "segments": [{**segment.to_dict(), **self._labels(segment.exp_id)} for segment in self.new_segments],
                 "best_exp_id": self._best_exp_id(),
                 **reward_telemetry(self.ctx),
                 "termination_reason": self._termination_reason,
+                "insights": self.ctx.insights or None,
             }
         )
+
+    def tools_record(self) -> Dict[str, Any]:
+        """What a trace says about the tools: with optional ones also their schemas, which an export needs."""
+        extended = {} if self.tools == OPENAI_TOOL_SCHEMAS else {"tools": self.tools}
+        return {"tools_schema_version": tools_schema_version(self.tools), "active_tools": self._registry.active_tools, **extended}
 
     def _labels(self, exp_id: Optional[str]) -> Dict[str, Any]:
         """Set on the node by the tools or by the context provider, which runs after the segment is folded."""

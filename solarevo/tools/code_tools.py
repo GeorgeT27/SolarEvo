@@ -1,14 +1,16 @@
-"""Tools that read and edit the files of the workspace."""
+"""Tools that read, search and edit the files of the workspace."""
 
 from __future__ import annotations
 
 import difflib
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from .code_outline import build_code_outline
-from .common import fail, fail_path
-from .context import ExperimentNode, ToolContext
+from .common import ToolSpec, clip_lines, fail, fail_path, function_schema
+from .context import MAX_LISTED_BYTES, ExperimentNode, ToolContext
 from .protocol import ActionType, FailureTag, Region, ToolResponse, truncate_traceback
+from .text_search import PatternError, match_lines
 
 MAX_READ_LINES = 120
 
@@ -163,3 +165,59 @@ def apply_patch(
         },
         trajectory_budget=ctx.budget(),
     )
+
+
+_MAX_HITS, _MAX_HITS_WITH_CONTEXT, _MAX_SEARCH_CHARS = 30, 10, 6000
+
+
+def search_code(ctx: ToolContext, *, pattern: str, path: Optional[str] = None) -> ToolResponse:
+    place = path if path is not None else ctx.model_dir or "forecast_backbones/"
+    resolved, err_msg = _search_root(ctx, place)
+    if err_msg or resolved is None:
+        return fail_path(ctx, "READ_FORBIDDEN", err_msg or "Invalid path.", place)
+    if not resolved.is_dir() and not resolved.is_file():
+        return fail_path(ctx, "FILE_NOT_FOUND", f"No such file or directory: {place}", place)
+
+    if resolved.is_dir():
+        candidates = [name for name, _ in ctx.list_files(resolved.relative_to(ctx.workspace_root).as_posix() + "/")]
+    else:
+        candidates = [resolved.relative_to(ctx.workspace_root).as_posix()]
+    lines: List[Tuple[str, int, str]] = []  # file, number, text
+    for name in candidates:
+        file, _ = ctx.resolve_safe_path(name, for_write=False)
+        if file is not None and file.stat().st_size <= MAX_LISTED_BYTES:
+            lines += [(name, i, text) for i, text in enumerate(file.read_text(encoding="utf-8", errors="replace").splitlines(), 1)]
+    try:
+        hits = match_lines(pattern, [text for _, _, text in lines])
+    except PatternError as exc:
+        return fail(ctx, "INVALID_PATTERN", str(exc))
+
+    shown = {i: ":" for i in hits[:_MAX_HITS]}
+    if len(hits) <= _MAX_HITS_WITH_CONTEXT:
+        for i in hits:
+            for near in (i - 1, i + 1):
+                if 0 <= near < len(lines) and lines[near][0] == lines[i][0] and lines[near][2].strip():
+                    shown.setdefault(near, "-")
+    text = [f"{lines[i][0]}{mark}{lines[i][1]}{mark} {lines[i][2]}" for i, mark in sorted(shown.items())]
+    result = {"path": place, "total_matches": len(hits), "content": "\n".join(clip_lines(text, len(text), _MAX_SEARCH_CHARS, 200))}
+    return ToolResponse(ok=True, result=result, trajectory_budget=ctx.budget())
+
+
+def _search_root(ctx: ToolContext, path: str) -> Tuple[Optional[Path], Optional[str]]:
+    """As ``resolve_safe_path``, but a readable directory such as ``docs/`` can be named itself."""
+    resolved, err_msg = ctx.resolve_safe_path(path, for_write=False)
+    directory = path.strip().replace("\\", "/").rstrip("/") + "/"
+    if resolved is None and directory in ctx.read_allow_prefixes and not (ctx.workspace_root / directory).is_symlink():
+        return ctx.workspace_root / directory, None
+    return resolved, err_msg
+
+
+SEARCH_CODE = ToolSpec(
+    "search_code",
+    function_schema("search_code", "Find lines in the code by text or regular expression, any case.", {
+        "pattern": {"type": "string"},
+        "path": {"type": "string", "description": "File or directory: the model directory (default), interfaces/ or docs/."},
+    }, ["pattern"]),
+    search_code,
+    prompt_hint="search_code finds the lines that mention a name, so that read_code can start at the right place.",
+)

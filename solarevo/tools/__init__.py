@@ -1,7 +1,8 @@
-"""Controlled 5 atomic tools for SolarEvo (tsa_lite)."""
+"""The tools of SolarEvo: five controlled core tools, and optional ones that an episode can add (``registry``)."""
 
 from .code_outline import build_code_outline
 from .code_tools import apply_patch, read_code
+from .common import ToolSpec
 from .context import ExperimentNode, ToolContext
 from .inspect_tools import get_diagnosis
 from .protocol import ActionType, FailureTag, ToolResponse, TrajectoryBudget
@@ -18,6 +19,7 @@ __all__ = [
     "ToolContext",
     "ToolRegistry",
     "ToolResponse",
+    "ToolSpec",
     "TrajectoryBudget",
     "apply_patch",
     "build_code_outline",
