@@ -4,7 +4,7 @@
 
 ## Round
 
-Round 008（与 `.agent/spec.md` 一致）
+Round 009（与 `.agent/spec.md` 一致）
 
 ## Status
 
@@ -12,64 +12,127 @@ DONE
 
 ## Branch & Commit SHA
 
-- Branch: `agent/r008-sandbox-security-hardening`
-- Commit: `f596cf7d465aef6367dd140c5094892c95e46256`
+- Branch: `agent/r009-modular-pluggable-tools-harness`
+- Commit: `c7f8f748503661ab1aa8dcec0b187c12c672c982`
+- 代码分三个 commit：`c3ac2ce` 纯拆分；`e12554d` 两处 `ast.parse` 修复；最后一个是新功能及全部新测试（含两处修复的测试）。
 
 ## Changed Files
 
 全部在 Allowed Paths 内。
 
-- 源码：`solarevo/cli.py`、`solarevo/episode.py`、`solarevo/runtime/env.py`、`solarevo/tools/{context,atomic_tools}.py`、`solarevo/tree/runner.py`、`solarevo/verifiers/{l1_contract,workspace}.py`
-- 测试：`tests/stub_agent.py`、`tests/test_adversarial_isolation.py`、`tests/test_cli.py`、`tests/test_env_fork.py`、`tests/test_verifiers_l1.py`
+- 工具：`solarevo/tools/` 下除 `code_outline.py`、`protocol.py`、`schemas.py`、`telemetry.py` 外的全部文件
+- 上下文与策略：`solarevo/autoresearch/{attribution,policy_prompts,reflection,regions,research_context}.py`、`solarevo/runtime/{env,prompts,sft_export}.py`
+- 入口：`solarevo/{episode,cli}.py`、`solarevo/tree/runner.py`
+- 诊断、论文与 L1：`solarevo/diagnose/pv_diagnose.py`、`solarevo/paper_rag/{digest,pasa}.py`、`solarevo/verifiers/{_l1_worker,l1_contract}.py`
+- 新测试：`tests/test_{pluggable_tools,open_policy,arch_and_training_log}.py`。既有测试文件一个都没有改。
 
 ## Acceptance Output
 
-`python -m unittest discover -s tests -v`，单进程，使用装有依赖的虚拟环境（Python 3.12，Linux，非 root）：
+`python -m unittest discover -s tests -v`，单进程，使用装有依赖的虚拟环境（Python 3.12.3，Linux）：
 
 ```text
-Ran 750 tests in 175.806s
+Ran 818 tests in 211.631s
 
 OK (skipped=4)
 ```
 
-比 Round 007 的 736 个多 14 个，另改写 1 个。这 15 个用例单独运行约 6 秒，全部通过。三项修复的主要用例在修复前均已确认失败。在仓库外副本中撤销 12 处修复逻辑，全部被测试抓到。
+原有 750 个加新增 68 个。跳过的 4 个需要 `SOLAREVO_SMOKE=1` 和真实模型环境，本轮没有运行。
 
-## 1. API key：阻断 `/proc/<ppid>/environ`
+## 1. 行数与模块变化
 
-- `_api_keys()` 期间用 `prctl(PR_SET_DUMPABLE, 0)` 关闭本进程，退出时恢复原值（异常退出也恢复）。环境变量用法不变，没有新增参数。
-- 实测：保护前，真实子进程能读到密钥；保护期间，`environ`、`mem`、`maps`、`fd` 都是 `PermissionError`，从其他线程启动的子进程也一样；退出后恢复原状。
-- `prctl` 失败时命令直接报错退出，不在无保护状态下运行。非 Linux 系统跳过。
-- 副作用：命令运行期间，主进程不产生 core dump，同用户的调试器也无法附加。
+`solarevo/tools/`：1615 → 2798 行，增加的是 8 个新工具。最大的单文件从 703 行降到 534 行（`context.py`）。
 
-## 2. 快照：完整性校验与移出工作区
+| 文件 | 前 | 后 | 职责 |
+|---|---:|---:|---|
+| `atomic_tools.py` | 703 | 19 | 只保留旧导入路径 |
+| `run_tools.py` | – | 384 | `verify_and_run`、`rollback_or_finish` |
+| `inspect_tools.py` | – | 368 | `get_diagnosis`、日志、架构、diff |
+| `train_log.py` | – | 244 | 日志与 trainer state 的读取和提炼 |
+| `code_tools.py` | – | 223 | `read_code`、`apply_patch`、`search_code` |
+| `experience.py` | – | 157 | 分层经验库与光伏先验种子 |
+| `common.py` | – | 128 | `ToolSpec`、路径脱敏等共享辅助 |
+| `knowledge_tools.py` | – | 114 | 论文、经验、洞察 |
+| `registry.py` | – | 107 | 工具目录与 `ToolRegistry` |
+| `text_search.py` | – | 76 | 限时正则、BM25 |
+| `context.py` | 466 | 534 | 日志、洞察、快照文件清单 |
+| `__init__.py` | 33 | 31 | 多导出 `ToolSpec` |
 
-- 每个快照在内存中记录相对路径与 SHA-256，也记录目录、链接和特殊文件。
-- 核对时机：恢复前、`fork_to` 写入任何内容前，以及每次 L1、L2、HPO 结束后（核对全部版本）。因此伪造会在当次校验中发现，那次分数不会被采用。
-- 不一致时抛 `SnapshotIntegrityError`，工作区保持不动。单局以 `runner_error` 结束并清理干净；树搜索中只有该分支失败。
-- 已覆盖的伪造方式：改内容、改内容但保持大小与时间、加文件、删文件、换成链接、放管道、去掉读权限。
-- 整个快照目录被删时维持原行为：明确报告快照缺失，不会静默恢复。
-- `run_episode` 与 `run_tree` 的快照改放在 `<episode>/snapshots`，由 `WorkspaceManager.cleanup` 一并删除。直接构造 `ToolContext(workspace)` 时默认位置不变，仍受完整性校验保护。
-- 没有设只读权限：模型代码与主进程是同一用户，可以自行改回，只会让清理变复杂。
-- 工具错误中的快照目录路径同样会隐去。
+| 其他文件 | 前 | 后 |
+|---|---:|---:|
+| `episode.py` | 549 | 613 |
+| `cli.py` | 531 | 542 |
+| `runtime/env.py` | 569 | 576 |
+| `runtime/prompts.py` | 118 | 125 |
+| `runtime/sft_export.py` | 369 | 373 |
+| `autoresearch/research_context.py` | 197 | 228 |
+| `autoresearch/policy_prompts.py` | 31 | 54 |
+| `autoresearch/attribution.py` | 143 | 144 |
+| `diagnose/pv_diagnose.py` | 755 | 748 |
+| `paper_rag/pasa.py` | 144 | 205 |
+| `paper_rag/digest.py` | 168 | 171 |
+| `tree/runner.py` | 635 | 641 |
+| `verifiers/_l1_worker.py` | 512 | 584 |
+| `verifiers/l1_contract.py` | 313 | 332 |
 
-`test_env_fork.py::test_links_in_a_snapshot_are_not_copied` 改为 `test_a_link_in_a_snapshot_is_a_forgery`：原断言是忽略快照中多出的链接并继续 fork，本轮 spec 要求视为篡改并拒绝。原意图（链接不得进入子工作区）仍有断言。
+`regions.py`、`reflection.py` 行数不变。
 
-## 3. `names_in_code` 的 `MemoryError`
+## 2. 新工具与 `open` 策略
 
-- 已补 `RecursionError, MemoryError`。按 Round 007 的触发路径（深度嵌套的辅助文件，再只改 YAML 跑真实 L1）复现并通过。
-- `code_outline.py` 与 `atomic_tools.py` 已有捕获，无需改动。
+### 用法
 
-## 4. `processes_in`
+- 配置项或 CLI：`enabled_tools`（逗号分隔）、`experience_kb`、`experience_domain`，以及六个上下文开关（`--[no-]include-roi-ledger` 等）。默认全部为空，按策略预设。
+- `--policy open`：保留误差上限、兄弟对比、HPO 记录；关闭区域先验、`roi_ledger` 和被动论文提示，每个都可单独打开。
+- 论文工具需要 `paper_kb`，缺少时在开跑前报配置错误。
 
-没有 `/proc` 时返回 `[]`，Linux 行为不变。未在 macOS 上实测。
+### 兼容性
+
+- 默认 5 工具的 `tools_schema_version` 不变（`sha256:af3f959d1899904a`）。
+- 用同一套脚本化单局对比改动前后的代码：`base`、`dual_track` 在有无论文库和敏感度探针的 4 种组合下，每段的系统提示词与用户提示词逐字节相同。
+- trace 总是记录 `active_tools`；只有挂了可选工具才额外保存 `tools`。导出前核对其哈希与 `tools_schema_version` 是否一致。`dpo_export.py` 复用同一函数，无需修改。
+
+### 离线测试覆盖（68 个，全部通过）
+
+| 对象 | 覆盖内容 |
+|---|---|
+| 注册表、env、导出 | 默认 5 工具、挂载与卸下、schema 顺序固定、提示只提已挂载工具、fork 后工具一致、带扩展工具的导出 |
+| `get_diagnosis` | `training_log_summary`、`available_drilldowns`、基线有无缓存两种情况 |
+| `inspect_train_log` | 五种 mode、限长、去进度条与重复、路径脱敏、无日志、伪造的链接与管道、fork 后父分支已删除 |
+| `inspect_model_arch` | 真实 L1 子进程采集、按需采集并恢复现场、静态降级、伪造记录、采集出错不影响 L1 结论 |
+| `get_exp_diff` | 任意两版本、按文件截断、快照被改或缺失 |
+| `search_code` | 默认目录、读取边界、命中上限、无法终止的正则会被停止 |
+| 论文工具 | SQLite 库与 Markdown 卡片、无库、库损坏 |
+| 经验与洞察 | 三层检索、坏条目一次报全、分支隔离、折叠后仍在、限长限数去重 |
+| `open` 与开关 | 提示词无架构点名和处方、每个开关只影响自己的块、完整单局、树搜索兄弟的提示词与工具表一致 |
+
+另在仓库外副本中逐一撤销 16 处保护逻辑：首轮 10 处被测试抓到，6 处漏检。补测试后又抓到 5 处。剩下 1 处是打开日志时的 `O_NOFOLLOW`，它与前面的真实路径检查重复，单独去掉不改变测试结果，保留作第二道防线。
+
+### 安全不变量
+
+- 模型架构只在 L1 子进程中采集，主进程不导入也不实例化模型代码。L1 结论先写入，之后采集最多再等 5 秒，失败时退回静态 AST + YAML。
+- `get_exp_diff` 和 `inspect_model_arch` 读取快照前都做完整性校验，不一致时沿用 `SnapshotIntegrityError`。
+- 可选工具的结果和错误在注册表统一脱敏；日志中其他绝对路径只保留文件名。
+- 模型给出的正则在独立子进程中运行，5 秒超时。
+
+### 第三节的两处修复
+
+`regions.py::_enclosing_names` 与 `digest.py::code_signature` 已捕获 `RecursionError`、`MemoryError`，并有单测。`digest.py` 把签名输出也纳入捕获，因为解析成功的超长表达式仍可能在 `ast.unparse` 时递归溢出。
+
+## 3. 《可删除/可进一步精简清单》
+
+| 位置 | 行数 | 说明 | 受影响测试 |
+|---|---:|---|---|
+| `solarevo/tools/atomic_tools.py` | 19 | 仓库内已无任何引用，只为外部旧导入保留 | 无 |
+| `research_context.py` 的 `notes` 参数 | 约 5 | 可由 `modules` 代替；仍有 `tree/runner.py:492` 一处使用 | `test_open_policy.py` 1 个断言 |
+| 被动提示的静态卡片路径 `paper_rag/hints.py::PaperHints` | 约 25 | 若确定只用主动检索可删；同文件的 `estimate_tokens` 仍被使用 | `test_paper_rag.py`、`test_pasa_hints.py`、`test_cli.py` |
+| `protocol.py::diagnosis_sections` 的扁平诊断兼容 | 约 5 | 只服务旧 trace 和手写诊断，建议先确认没有旧缓存 | 使用扁平诊断的旧测试，删除前需逐个确认 |
+| `sft_export.py::_COMPATIBLE_SCHEMA_VERSIONS` | 约 8 | 历史 trace 全部重导后可删 | 导出相关测试 |
 
 ## 剩余风险与待决策
 
-1. **祖先进程仍可能泄漏密钥（建议优先处理）。** 本轮只能保护 SolarEvo 自身。已实测：用 `KEY=... bash -c "python ..."` 启动时，模型代码读父进程被拒，但能从祖父进程 bash 的 `environ` 读到密钥。先 `export` 再运行包装脚本，或经 `uv run` 等启动器时，中间进程同样会带着密钥启动。
-   - 临时做法：在交互式 shell 中 `export` 后直接运行 `solarevo`；包装脚本最后一行用 `exec`。
-   - 备选：(a) 增加 `--api-key-file` 或标准输入传参，但同用户可读的文件仍能被模型代码读取；(b) 启动时检测祖先进程并告警；(c) 让 L1/L2 子进程换用户或进容器，这是唯一彻底的办法。
-2. **root 或带 `CAP_SYS_PTRACE` 的子进程不受 `PR_SET_DUMPABLE` 限制。** 容器内以 root 运行时，本修复可能无效。本机为普通用户，未测 root。
-3. **`solarevo/autoresearch/regions.py:108` 有同类未捕获的 `MemoryError`**，已直接调用 `_enclosing_names` 复现。它会解析快照中的模型代码，可能中断整局。文件在 Forbidden Paths，未修改；捕获处补上 `RecursionError, MemoryError` 即可。
-4. `solarevo/paper_rag/digest.py:138` 的捕获范围相同，但解析的是论文代码片段。同在 Forbidden Paths，未复现，也未修改。
-
-Round 007 的 4 项策略问题未改动，原有锁定测试继续通过。
+- **提示词中不含基线日志摘要**：为保证 `base`、`dual_track` 不变，用户提示词里省略 exp_0 的 `training_log_summary`，模型调用 `get_diagnosis` 才能看到。若希望 `open` 直接展示，需要另行决定。
+- **`get_diagnosis` 的返回变了**：按契约对所有策略增加了两个字段，因此 `base`、`dual_track` 的工具返回内容会比以前多。
+- **旧基线缓存**：本轮之前生成的缓存没有训练日志，exp_0 会返回 `NO_TRAIN_LOG`；重新生成缓存后可用。
+- **训练数据**：主动检索到的论文内容属于工具返回，会留在 SFT 数据中；`--strip-external-hints` 只去掉被动提示。
+- **极端日志较慢**：清理约 3.6 MB 的刻意构造日志实测 8 秒。读取量有上限，不会无限增长。
+- **文档未更新**：README 和 `configs/` 不在 Allowed Paths，新选项目前只写在 CLI 帮助和代码注释中。
+- **未验证部分**：没有用真实 LLM 和真实 GPU 训练跑过 `open`。代码只经过作者自查，没有独立评审者。
